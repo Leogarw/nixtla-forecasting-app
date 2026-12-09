@@ -698,6 +698,7 @@ def cross_validate_ml(
     freq: str = 'MS',
     lags: Optional[List[int]] = None,
     model_params: Optional[Dict[str, dict]] = None,
+    rolling_windows: Optional[List[int]] = None,
 ) -> pd.DataFrame:
     """
     Rolling-origin back-test of several MLForecast models in ONE call.
@@ -714,6 +715,10 @@ def cross_validate_ml(
         Keys of ML_LABELS, e.g. ['lightgbm', 'random_forest'].
     lags : list of int, optional
         Lag features (default [1, 12]).
+    rolling_windows : list of int, optional
+        Moving-average features, e.g. [3, 12] adds the mean of the previous
+        3 and the previous 12 values. They are computed on lag 1, so a row
+        never sees its own value (no leakage).
 
     Returns
     -------
@@ -731,7 +736,12 @@ def cross_validate_ml(
         )
         models[ML_LABELS[mt]] = forecaster._create_model()
 
-    mlf = MLForecast(models=models, freq=freq, lags=lags)
+    lag_transforms = None
+    if rolling_windows:
+        from mlforecast.lag_transforms import RollingMean
+        lag_transforms = {1: [RollingMean(window_size=w) for w in rolling_windows]}
+
+    mlf = MLForecast(models=models, freq=freq, lags=lags, lag_transforms=lag_transforms)
     cv = mlf.cross_validation(df=df, h=h, n_windows=n_windows, step_size=step_size)
     if 'unique_id' not in cv.columns:
         cv = cv.reset_index()
