@@ -2,7 +2,7 @@
 
 A Streamlit app for time series forecasting. Upload a CSV, pick the date and value columns, and compare statistical, machine learning and neural network models with a rolling back-test. The models come from Nixtla's three libraries: **StatsForecast**, **MLForecast** and **NeuralForecast**.
 
-**Live app:** YOUR_APP_URL
+**Live app:** https://nixtla-forecasting-app-azqtrysny4nst9muodntrg.streamlit.app/
 
 ## What the app does
 
