@@ -99,6 +99,27 @@ FREQUENCY_OPTIONS = {
 }
 
 
+# Name shown in the sidebar signature (change it here)
+AUTHOR_NAME = "Leo"
+
+
+def render_signature():
+    """Small flag of Santa Cruz, Bolivia (green, white, green) with the author's name."""
+    stripe_gradient = ("linear-gradient(to bottom, #00843D 0%, #00843D 33.33%, #FFFFFF 33.33%, "
+                       "#FFFFFF 66.66%, #00843D 66.66%, #00843D 100%)")
+    st.sidebar.markdown(
+        '<div style="display:flex;align-items:center;gap:10px;margin-bottom:0.75rem;">'
+        '<div role="img" aria-label="Flag of Santa Cruz, Bolivia" title="Santa Cruz, Bolivia" '
+        'style="width:42px;height:28px;flex-shrink:0;border-radius:3px;'
+        'border:1px solid rgba(128,128,128,0.6);'
+        f'background:{stripe_gradient};"></div>'
+        '<div style="font-size:0.8rem;line-height:1.3;opacity:0.85;">'
+        f'Made by {AUTHOR_NAME}<br>Santa Cruz, Bolivia</div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+
+
 def initialize_session_state():
     """Initialize session state variables"""
     if 'forecast_results' not in st.session_state:
@@ -410,6 +431,7 @@ def main():
     """)
 
     # Sidebar
+    render_signature()
     st.sidebar.header("⚙️ Configuration")
 
     # Data Source Selection
@@ -609,6 +631,7 @@ def main():
             default_horizon = metadata['recommended_horizon']
         else:
             default_horizon = min(12, len(test_df))
+        default_horizon = max(1, min(int(default_horizon), len(test_df)))  # never above the test size
 
         horizon = st.sidebar.number_input(
             "Forecast horizon (h):",

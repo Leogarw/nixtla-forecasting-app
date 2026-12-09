@@ -21,6 +21,8 @@ import streamlit as st
 from config_io import ConfigError, build_config, parse_config
 from data_loading import DataError, check_backtest_rows
 from evaluation import leaderboard, merge_cv_results, window_metrics
+from explorer_tab import render_explorer
+from insights import build_insights
 
 sys.path.insert(0, str(Path(__file__).parent / 'full_pipeline'))
 
@@ -103,6 +105,23 @@ def plot_top_models(
     return fig
 
 
+def _render_insights(ins: Dict[str, Any]) -> None:
+    """Draw the written summary built by insights.build_insights."""
+    st.header("🧠 Forecast Insights")
+    st.caption("Written automatically from the leaderboard with simple rules. No AI service is involved, "
+               "and the text says so when the evidence is weak.")
+    st.subheader(ins['headline'])
+    st.markdown(ins['best'])
+    if ins['observations']:
+        st.markdown("**Key observations**")
+        st.markdown("\n".join(f"- {o}" for o in ins['observations']))
+    st.markdown("**Recommendation**")
+    (st.success if ins['status'] == 'clear' else st.info)(ins['recommendation'])
+    if ins['caveats']:
+        with st.expander("Things to keep in mind"):
+            st.markdown("\n".join(f"- {c}" for c in ins['caveats']))
+
+
 # Limits shared by the widgets and by the configuration checker
 H_RANGE, WINDOWS_RANGE, STEP_RANGE = (1, 365), (1, 12), (1, 365)
 SEASON_RANGE, INPUT_RANGE, STEPS_RANGE = (1, 365), (2, 200), (10, 2000)
@@ -169,6 +188,7 @@ def _init_state(defaults: Dict[str, Any], data: pd.DataFrame, metadata: Dict[str
     if st.session_state.get('cmp_signature') != signature:
         for key in DATA_DEPENDENT_KEYS:       # new dataset: reset what depends on it
             st.session_state[key] = defaults[key]
+        st.session_state.pop('cmp_result', None)   # and forget results computed on the old data
         st.session_state['cmp_signature'] = signature
     for key, value in defaults.items():
         st.session_state.setdefault(key, value)
@@ -308,107 +328,117 @@ def render_compare_tab(
                 st.session_state['cmp_cfg_n'] = upload_n + 1   # empties the uploader
                 st.rerun()
 
-    # ---------------- checks ----------------
-    st.subheader("Data")
-    series_fig = go.Figure(go.Scatter(x=data['ds'], y=data['y'], mode='lines'))
-    series_fig.update_layout(template='plotly_white', height=250, margin=dict(t=10, b=10))
-    st.plotly_chart(series_fig, use_container_width=True)
+    # ---------------- tabs ----------------
+    tab_explore, tab_backtest = st.tabs(["🔎 Data Explorer", "🏁 Back-test & results"])
+    with tab_explore:
+        render_explorer(data, season_length)
 
-    if not chosen:
-        st.info("👈 Select at least one model in the sidebar.")
-        return
-    if len(chosen) < 4:
-        st.info(f"Track 2 asks for at least 4 models (2 StatsForecast + 1 MLForecast + "
-                f"1 NeuralForecast). You selected {len(chosen)}.")
+    with tab_backtest:
+        # ---------------- checks ----------------
+        st.subheader("Data")
+        series_fig = go.Figure(go.Scatter(x=data['ds'], y=data['y'], mode='lines'))
+        series_fig.update_layout(template='plotly_white', height=250, margin=dict(t=10, b=10))
+        st.plotly_chart(series_fig, use_container_width=True)
 
-    min_train = max(10,
-                    2 * season_length if any(m in stats_sel for m in ['auto_arima', 'auto_ets', 'seasonal_naive']) else 0,
-                    max(lags + rolling_windows) + 3 if ml_sel else 0,
-                    input_size if neural_sel else 0)
-    try:
-        check_backtest_rows(len(data), h, n_windows, step_size, min_train)
-    except DataError as e:
-        st.error(str(e))
-        return
+        if not chosen:
+            st.info("👈 Select at least one model in the sidebar.")
+            return
+        if len(chosen) < 4:
+            st.info(f"Track 2 asks for at least 4 models (2 StatsForecast + 1 MLForecast + "
+                    f"1 NeuralForecast). You selected {len(chosen)}.")
 
-    # ---------------- run ----------------
-    if st.button("Run back-test", type="primary", use_container_width=True, key='cmp_run'):
-        df = data[['ds', 'y']].copy()
-        df.insert(0, 'unique_id', '1')
-        frames: List[pd.DataFrame] = []
-        errors: Dict[str, str] = {}
-        library_of: Dict[str, str] = {}
-        with st.status("Running the back-test...", expanded=True) as status:
-            if stats_sel and cross_validate_stats:
-                st.write(f"StatsForecast: {', '.join(STATS_LABELS[m] for m in stats_sel)}")
-                _run_library('StatsForecast', cross_validate_stats, STATS_LABELS, stats_sel,
-                             frames, errors, library_of, df=df, h=h, n_windows=n_windows,
-                             step_size=step_size, freq=freq, season_length=season_length)
-            if ml_sel and cross_validate_ml:
-                st.write(f"MLForecast: {', '.join(ML_LABELS[m] for m in ml_sel)}")
-                _run_library('MLForecast', cross_validate_ml, ML_LABELS, ml_sel,
-                             frames, errors, library_of, df=df, h=h, n_windows=n_windows,
-                             step_size=step_size, freq=freq, lags=lags,
-                             rolling_windows=rolling_windows)
-            if neural_sel and cross_validate_neural:
-                st.write(f"NeuralForecast: {', '.join(NEURAL_LABELS[m] for m in neural_sel)} "
-                         f"(this one can take a few minutes)")
-                _run_library('NeuralForecast', cross_validate_neural, NEURAL_LABELS, neural_sel,
-                             frames, errors, library_of, df=df, h=h, n_windows=n_windows,
-                             step_size=step_size, freq=freq, input_size=input_size,
-                             model_params={'max_steps': max_steps}, refit=refit)
+        min_train = max(10,
+                        2 * season_length if any(m in stats_sel for m in ['auto_arima', 'auto_ets', 'seasonal_naive']) else 0,
+                        max(lags + rolling_windows) + 3 if ml_sel else 0,
+                        input_size if neural_sel else 0)
+        try:
+            check_backtest_rows(len(data), h, n_windows, step_size, min_train)
+        except DataError as e:
+            st.error(str(e))
+            return
+
+        # ---------------- run ----------------
+        if st.button("Run back-test", type="primary", use_container_width=True, key='cmp_run'):
+            df = data[['ds', 'y']].copy()
+            df.insert(0, 'unique_id', '1')
+            frames: List[pd.DataFrame] = []
+            errors: Dict[str, str] = {}
+            library_of: Dict[str, str] = {}
+            with st.status("Running the back-test...", expanded=True) as status:
+                if stats_sel and cross_validate_stats:
+                    st.write(f"StatsForecast: {', '.join(STATS_LABELS[m] for m in stats_sel)}")
+                    _run_library('StatsForecast', cross_validate_stats, STATS_LABELS, stats_sel,
+                                 frames, errors, library_of, df=df, h=h, n_windows=n_windows,
+                                 step_size=step_size, freq=freq, season_length=season_length)
+                if ml_sel and cross_validate_ml:
+                    st.write(f"MLForecast: {', '.join(ML_LABELS[m] for m in ml_sel)}")
+                    _run_library('MLForecast', cross_validate_ml, ML_LABELS, ml_sel,
+                                 frames, errors, library_of, df=df, h=h, n_windows=n_windows,
+                                 step_size=step_size, freq=freq, lags=lags,
+                                 rolling_windows=rolling_windows)
+                if neural_sel and cross_validate_neural:
+                    st.write(f"NeuralForecast: {', '.join(NEURAL_LABELS[m] for m in neural_sel)} "
+                             f"(this one can take a few minutes)")
+                    _run_library('NeuralForecast', cross_validate_neural, NEURAL_LABELS, neural_sel,
+                                 frames, errors, library_of, df=df, h=h, n_windows=n_windows,
+                                 step_size=step_size, freq=freq, input_size=input_size,
+                                 model_params={'max_steps': max_steps}, refit=refit)
+                if frames:
+                    status.update(label="Back-test finished", state='complete')
+                else:
+                    status.update(label="Nothing could be run", state='error')
+
             if frames:
-                status.update(label="Back-test finished", state='complete')
+                st.session_state['cmp_result'] = {
+                    'cv': merge_cv_results(frames), 'history': df,
+                    'errors': errors, 'library_of': library_of,
+                    'refit': refit if neural_sel else None,
+                }
             else:
-                status.update(label="Nothing could be run", state='error')
+                st.session_state.pop('cmp_result', None)
+                for lib, err in errors.items():
+                    st.error(f"{lib} failed: {err}")
 
-        if frames:
-            st.session_state['cmp_result'] = {
-                'cv': merge_cv_results(frames), 'history': df,
-                'errors': errors, 'library_of': library_of,
-            }
-        else:
-            st.session_state.pop('cmp_result', None)
-            for lib, err in errors.items():
-                st.error(f"{lib} failed: {err}")
+        # ---------------- results ----------------
+        result = st.session_state.get('cmp_result')
+        if not result:
+            return
+        cv, history = result['cv'], result['history']
+        for lib, err in result['errors'].items():
+            st.warning(f"{lib} failed and is not in the results: {err}")
 
-    # ---------------- results ----------------
-    result = st.session_state.get('cmp_result')
-    if not result:
-        return
-    cv, history = result['cv'], result['history']
-    for lib, err in result['errors'].items():
-        st.warning(f"{lib} failed and is not in the results: {err}")
+        bench = None if benchmark == 'None' else benchmark
+        board = leaderboard(cv, benchmark=bench, library_of=result['library_of'])
 
-    bench = None if benchmark == 'None' else benchmark
-    board = leaderboard(cv, benchmark=bench, library_of=result['library_of'])
+        st.header("🏆 Leaderboard")
+        best = board.iloc[0]
+        st.success(f"Best model: **{best['model']}** (MAE {best['MAE']:.3f}, "
+                   f"averaged over {int(best['windows'])} windows).")
+        st.dataframe(board, use_container_width=True, hide_index=True)
+        with st.expander("How to read this table"):
+            st.markdown(
+                "- **MAE / RMSE / MAPE / sMAPE** are computed in each window and then averaged. Lower is better.\n"
+                "- **MAE_std** is how much the MAE changes from window to window: a small value means a stable model.\n"
+                "- **vs_benchmark_%** is the MAE improvement over the benchmark. Negative = worse than the benchmark.\n"
+                "- A model that cannot beat a simple benchmark is not worth its complexity."
+            )
+        st.download_button("Download leaderboard CSV", board.to_csv(index=False),
+                           "leaderboard.csv", "text/csv", key='cmp_dl')
 
-    st.header("🏆 Leaderboard")
-    best = board.iloc[0]
-    st.success(f"Best model: **{best['model']}** (MAE {best['MAE']:.3f}, "
-               f"averaged over {int(best['windows'])} windows).")
-    st.dataframe(board, use_container_width=True, hide_index=True)
-    with st.expander("How to read this table"):
-        st.markdown(
-            "- **MAE / RMSE / MAPE / sMAPE** are computed in each window and then averaged. Lower is better.\n"
-            "- **MAE_std** is how much the MAE changes from window to window: a small value means a stable model.\n"
-            "- **vs_benchmark_%** is the MAE improvement over the benchmark. Negative = worse than the benchmark.\n"
-            "- A model that cannot beat a simple benchmark is not worth its complexity."
-        )
-    st.download_button("Download leaderboard CSV", board.to_csv(index=False),
-                       "leaderboard.csv", "text/csv", key='cmp_dl')
+        _render_insights(build_insights(cv, board, benchmark=bench, library_of=result['library_of'],
+                                        neural_refit=result.get('refit')))
 
-    st.header("📈 Best models vs actual")
-    max_k = min(3, len(board))
-    k = st.slider("How many top models to plot", 1, max_k, max_k, key='cmp_k') if max_k > 1 else 1
-    cutoffs = sorted(cv['cutoff'].unique())
-    cutoff = st.selectbox("Back-test window (cutoff date)", cutoffs, index=len(cutoffs) - 1,
-                          format_func=lambda c: str(pd.Timestamp(c).date()), key='cmp_cutoff')
-    st.plotly_chart(plot_top_models(history, cv, board, k, pd.Timestamp(cutoff), '1'),
-                    use_container_width=True)
+        st.header("📈 Best models vs actual")
+        max_k = min(3, len(board))
+        k = st.slider("How many top models to plot", 1, max_k, max_k, key='cmp_k') if max_k > 1 else 1
+        cutoffs = sorted(cv['cutoff'].unique())
+        cutoff = st.selectbox("Back-test window (cutoff date)", cutoffs, index=len(cutoffs) - 1,
+                              format_func=lambda c: str(pd.Timestamp(c).date()), key='cmp_cutoff')
+        st.plotly_chart(plot_top_models(history, cv, board, k, pd.Timestamp(cutoff), '1'),
+                        use_container_width=True)
 
-    with st.expander("MAE per window"):
-        wm = window_metrics(cv)
-        wm['cutoff'] = pd.to_datetime(wm['cutoff']).dt.date
-        st.dataframe(wm.pivot_table(index='model', columns='cutoff', values='MAE').round(4),
-                     use_container_width=True)
+        with st.expander("MAE per window"):
+            wm = window_metrics(cv)
+            wm['cutoff'] = pd.to_datetime(wm['cutoff']).dt.date
+            st.dataframe(wm.pivot_table(index='model', columns='cutoff', values='MAE').round(4),
+                         use_container_width=True)
