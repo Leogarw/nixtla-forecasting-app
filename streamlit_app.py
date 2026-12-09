@@ -39,6 +39,11 @@ except ImportError as e:
     NEURALFORECAST_AVAILABLE = False
     st.error(f"NeuralForecast module not available: {e}")
 
+# Data loading and validation (friendly errors instead of crashes)
+from data_loading import (
+    DataError, check_split, prepare_series, read_csv_safely, suggest_columns
+)
+
 # Import the "compare models" mode (Track 2)
 try:
     from compare_tab import render_compare_tab
@@ -105,45 +110,31 @@ def initialize_session_state():
 
 
 def load_uploaded_file(uploaded_file) -> Optional[pd.DataFrame]:
-    """Load and validate uploaded CSV file"""
+    """Read the uploaded CSV; show a clear message and return None if it cannot be used."""
     try:
-        df = pd.read_csv(uploaded_file)
-        return df
-    except Exception as e:
-        st.error(f"Error loading file: {e}")
+        return read_csv_safely(uploaded_file)
+    except DataError as e:
+        st.sidebar.error(str(e))
         return None
 
 
 def validate_and_prepare_data(df: pd.DataFrame, date_col: str, value_col: str) -> Optional[pd.DataFrame]:
-    """Validate and prepare data in Nixtla format"""
+    """Clean the chosen columns into Nixtla format (ds, y); show a clear message if that is not possible."""
     try:
-        # Check if columns exist
-        if date_col not in df.columns:
-            st.error(f"Column '{date_col}' not found in data")
-            return None
-        if value_col not in df.columns:
-            st.error(f"Column '{value_col}' not found in data")
-            return None
-
-        # Create standardized dataframe
-        prepared_df = pd.DataFrame({
-            'ds': pd.to_datetime(df[date_col]),
-            'y': pd.to_numeric(df[value_col])
-        })
-
-        # Sort by date
-        prepared_df = prepared_df.sort_values('ds').reset_index(drop=True)
-
-        # Check for missing values
-        if prepared_df['y'].isna().any():
-            st.warning(f"Found {prepared_df['y'].isna().sum()} missing values. They will be removed.")
-            prepared_df = prepared_df.dropna()
-
-        return prepared_df
-
-    except Exception as e:
-        st.error(f"Error preparing data: {e}")
+        prepared_df, notes = prepare_series(df, date_col, value_col)
+    except DataError as e:
+        st.sidebar.error(str(e))
         return None
+    for level, message in notes:
+        (st.sidebar.warning if level == 'warning' else st.sidebar.info)(message)
+    return prepared_df
+
+
+def clear_loaded_data():
+    """Forget the current data so the app never shows an old dataset after a failed upload."""
+    st.session_state.current_data = None
+    st.session_state.data_loaded = False
+    st.session_state.forecast_results = None
 
 
 def plot_time_series(df: pd.DataFrame, title: str = "Time Series Data"):
@@ -439,26 +430,37 @@ def main():
             help="CSV file with datetime and numeric columns"
         )
 
-        if uploaded_file is not None:
+        if uploaded_file is None:
+            clear_loaded_data()
+            st.sidebar.info("Upload a CSV with one date column and one numeric column.")
+        else:
             data = load_uploaded_file(uploaded_file)
 
-            if data is not None:
+            if data is None:
+                clear_loaded_data()
+            else:
                 st.sidebar.success(f"✅ Loaded {len(data)} rows")
 
-                # Column selection
+                # Column selection (the app suggests the most likely columns)
+                columns = data.columns.tolist()
+                suggested_date, suggested_value = suggest_columns(data)
                 date_col = st.sidebar.selectbox(
                     "Select date column:",
-                    options=data.columns.tolist()
+                    options=columns,
+                    index=columns.index(suggested_date)
                 )
                 value_col = st.sidebar.selectbox(
                     "Select value column:",
-                    options=data.columns.tolist()
+                    options=columns,
+                    index=columns.index(suggested_value)
                 )
 
                 # Prepare data
                 data = validate_and_prepare_data(data, date_col, value_col)
 
-                if data is not None:
+                if data is None:
+                    clear_loaded_data()
+                else:
                     st.session_state.current_data = data
                     st.session_state.data_loaded = True
 
@@ -555,8 +557,15 @@ def main():
             help="Percentage of data to use for testing"
         )
 
-        test_size_n = int(len(data) * test_size / 100)
+        test_size_n = max(1, int(len(data) * test_size / 100))  # at least one test row
         train_df, test_df = train_test_split_ts(data, test_size=test_size_n)
+
+        try:
+            check_split(len(train_df), len(test_df))
+        except DataError as e:
+            st.sidebar.error(str(e))
+            st.error(str(e))
+            return
 
         st.sidebar.info(f"Train: {len(train_df)} | Test: {len(test_df)}")
 

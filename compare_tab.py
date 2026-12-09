@@ -18,6 +18,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from config_io import ConfigError, build_config, parse_config
+from data_loading import DataError, check_backtest_rows
 from evaluation import leaderboard, merge_cv_results, window_metrics
 
 sys.path.insert(0, str(Path(__file__).parent / 'full_pipeline'))
@@ -101,6 +103,77 @@ def plot_top_models(
     return fig
 
 
+# Limits shared by the widgets and by the configuration checker
+H_RANGE, WINDOWS_RANGE, STEP_RANGE = (1, 365), (1, 12), (1, 365)
+SEASON_RANGE, INPUT_RANGE, STEPS_RANGE = (1, 365), (2, 200), (10, 2000)
+# Settings whose default depends on the dataset (reset when the dataset changes)
+DATA_DEPENDENT_KEYS = ['cmp_h', 'cmp_step', 'cmp_freq', 'cmp_season', 'cmp_input']
+
+
+def _default_settings(data: pd.DataFrame, frequency_options: Dict[str, str],
+                      metadata: Dict[str, Any]) -> Dict[str, Any]:
+    """Starting value of every sidebar widget, keyed by its session-state key."""
+    labels = list(frequency_options.keys())
+    values = list(frequency_options.values())
+    wanted = metadata.get('freq', 'MS')
+    freq_label = labels[values.index(wanted)] if wanted in values else labels[min(3, len(labels) - 1)]
+    h = int(metadata.get('recommended_horizon', 12))
+    return {
+        'cmp_stats': [m for m in ['auto_arima', 'auto_ets', 'seasonal_naive'] if m in STATS_OFFERED],
+        'cmp_ml': [m for m in ['lightgbm'] if m in ML_OFFERED],
+        'cmp_neural': [m for m in ['nhits'] if m in NEURAL_OFFERED],
+        'cmp_h': h,
+        'cmp_windows': 3,
+        'cmp_step': h,
+        'cmp_freq': freq_label,
+        'cmp_season': int(metadata.get('season_length', 12)),
+        'cmp_lags': '1,12',
+        'cmp_roll': '',
+        'cmp_input': min(12, max(INPUT_RANGE[0], len(data) // 4)),
+        'cmp_steps': 100,
+        'cmp_refit': False,
+    }
+
+
+def _config_rules(frequency_options: Dict[str, str]) -> Dict[str, tuple]:
+    """Which settings go into the JSON file and which values are allowed."""
+    every_model = ([STATS_LABELS[m] for m in STATS_OFFERED] + [ML_LABELS[m] for m in ML_OFFERED]
+                   + [NEURAL_LABELS[m] for m in NEURAL_OFFERED])
+    return {
+        'stats_models': ('cmp_stats', ('multi', STATS_OFFERED)),
+        'ml_models': ('cmp_ml', ('multi', ML_OFFERED)),
+        'neural_models': ('cmp_neural', ('multi', NEURAL_OFFERED)),
+        'benchmark': ('cmp_bench', ('choice', ['None'] + every_model)),
+        'horizon': ('cmp_h', ('int', *H_RANGE)),
+        'n_windows': ('cmp_windows', ('int', *WINDOWS_RANGE)),
+        'step_size': ('cmp_step', ('int', *STEP_RANGE)),
+        'frequency': ('cmp_freq', ('choice', list(frequency_options.keys()))),
+        'season_length': ('cmp_season', ('int', *SEASON_RANGE)),
+        'lags': ('cmp_lags', ('int_list', 1, False)),
+        'moving_averages': ('cmp_roll', ('int_list', 2, True)),
+        'neural_input_size': ('cmp_input', ('int', *INPUT_RANGE)),
+        'neural_max_steps': ('cmp_steps', ('int', *STEPS_RANGE)),
+        'neural_refit': ('cmp_refit', ('bool',)),
+    }
+
+
+def _init_state(defaults: Dict[str, Any], data: pd.DataFrame, metadata: Dict[str, Any]) -> None:
+    """
+    Fill the widget state with defaults before any widget is drawn.
+
+    Widgets are created without a `value=` argument and read their value from
+    session state, which is what lets a loaded configuration set them.
+    """
+    signature = (metadata.get('freq'), metadata.get('season_length'),
+                 metadata.get('recommended_horizon'), len(data))
+    if st.session_state.get('cmp_signature') != signature:
+        for key in DATA_DEPENDENT_KEYS:       # new dataset: reset what depends on it
+            st.session_state[key] = defaults[key]
+        st.session_state['cmp_signature'] = signature
+    for key, value in defaults.items():
+        st.session_state.setdefault(key, value)
+
+
 def render_compare_tab(
     data: pd.DataFrame,
     frequency_options: Dict[str, str],
@@ -129,59 +202,61 @@ def render_compare_tab(
     for lib, err in IMPORT_ERRORS.items():
         st.warning(f"{lib} is not available and will be skipped: {err}")
 
+    # ---------------- state: defaults, then a pending loaded configuration ----------------
+    defaults = _default_settings(data, frequency_options, metadata)
+    rules = _config_rules(frequency_options)
+    _init_state(defaults, data, metadata)
+    pending = st.session_state.pop('cmp_pending_config', None)
+    if pending:
+        st.session_state.update(pending)
+
     # ---------------- sidebar ----------------
     sb = st.sidebar
     sb.subheader("2. Models to compare")
     stats_sel = sb.multiselect(
         "StatsForecast (statistical)", STATS_OFFERED,
-        default=[m for m in ['auto_arima', 'auto_ets', 'seasonal_naive'] if m in STATS_OFFERED],
         format_func=lambda m: STATS_LABELS[m], key='cmp_stats',
     ) if STATS_OFFERED else []
     ml_sel = sb.multiselect(
         "MLForecast (machine learning)", ML_OFFERED,
-        default=[m for m in ['lightgbm'] if m in ML_OFFERED],
         format_func=lambda m: ML_LABELS[m], key='cmp_ml',
     ) if ML_OFFERED else []
     neural_sel = sb.multiselect(
         "NeuralForecast (neural networks)", NEURAL_OFFERED,
-        default=[m for m in ['nhits'] if m in NEURAL_OFFERED],
         format_func=lambda m: NEURAL_LABELS[m], key='cmp_neural',
     ) if NEURAL_OFFERED else []
 
     chosen = ([STATS_LABELS[m] for m in stats_sel] + [ML_LABELS[m] for m in ml_sel]
               + [NEURAL_LABELS[m] for m in neural_sel])
-    default_bench = next((b for b in ['SeasonalNaive', 'Naive'] if b in chosen), 'None')
     bench_options = ['None'] + chosen
+    if st.session_state.get('cmp_bench') not in bench_options:   # e.g. its model was deselected
+        st.session_state['cmp_bench'] = next((b for b in ['SeasonalNaive', 'Naive'] if b in chosen), 'None')
     benchmark = sb.selectbox(
-        "Benchmark to beat", bench_options,
-        index=bench_options.index(default_bench), key='cmp_bench',
+        "Benchmark to beat", bench_options, key='cmp_bench',
         help="The leaderboard shows how much better (or worse) each model is than this one.",
     )
 
     sb.subheader("3. Back-test settings")
-    h = int(sb.number_input("Horizon (h)", 1, 365, int(metadata.get('recommended_horizon', 12)),
-                            key='cmp_h', help="Steps forecast in every window."))
-    n_windows = int(sb.number_input("Number of windows", 1, 12, 3, key='cmp_windows',
+    h = int(sb.number_input("Horizon (h)", *H_RANGE, key='cmp_h',
+                            help="Steps forecast in every window."))
+    n_windows = int(sb.number_input("Number of windows", *WINDOWS_RANGE, key='cmp_windows',
                                     help="How many times the series is cut and re-tested."))
-    step_size = int(sb.number_input("Step between windows", 1, 365, h, key='cmp_step',
+    step_size = int(sb.number_input("Step between windows", *STEP_RANGE, key='cmp_step',
                                     help="Distance between two cutoffs. Equal to h = windows do not overlap."))
+    freq = frequency_options[sb.selectbox("Frequency", list(frequency_options.keys()), key='cmp_freq')]
+    season_length = int(sb.number_input("Season length", *SEASON_RANGE, key='cmp_season'))
 
-    freq_values = list(frequency_options.values())
-    default_freq = metadata.get('freq', 'MS')
-    freq_label = sb.selectbox(
-        "Frequency", list(frequency_options.keys()),
-        index=freq_values.index(default_freq) if default_freq in freq_values else 3,
-        key='cmp_freq',
-    )
-    freq = frequency_options[freq_label]
-    season_length = int(sb.number_input("Season length", 1, 365,
-                                        int(metadata.get('season_length', 12)), key='cmp_season'))
-
-    lags = [1, 12]
-    input_size, max_steps, refit = 12, 100, False
+    lags, rolling_windows = [1, 12], []
+    input_size = int(st.session_state.get('cmp_input', defaults['cmp_input']))
+    max_steps = int(st.session_state.get('cmp_steps', defaults['cmp_steps']))
+    refit = bool(st.session_state.get('cmp_refit', False))
     if ml_sel:
         with sb.expander("ML parameters"):
-            lags_text = st.text_input("Lags (comma-separated)", "1,12", key='cmp_lags')
+            lags_text = st.text_input("Lags (comma-separated)", key='cmp_lags')
+            roll_text = st.text_input(
+                "Moving averages (window sizes, optional)", key='cmp_roll',
+                help="E.g. 3,12 adds the average of the previous 3 and the previous 12 values "
+                     "as extra features. Leave empty for none.")
         try:
             lags = [int(x) for x in lags_text.split(',') if x.strip()]
             if not lags or min(lags) < 1:
@@ -189,13 +264,49 @@ def render_compare_tab(
         except ValueError:
             st.sidebar.error("Lags must be positive integers, e.g. 1,12. Using 1,12.")
             lags = [1, 12]
+        try:
+            rolling_windows = [int(x) for x in roll_text.split(',') if x.strip()]
+            if any(w < 2 for w in rolling_windows):
+                raise ValueError
+        except ValueError:
+            st.sidebar.error("Moving-average windows must be integers of 2 or more, e.g. 3,12. Ignoring them.")
+            rolling_windows = []
     if neural_sel:
         with sb.expander("Neural parameters"):
-            input_size = int(st.number_input("Input size (look-back)", 2, 200,
-                                             min(12, max(2, len(data) // 4)), key='cmp_input'))
-            max_steps = int(st.number_input("Max training steps", 10, 2000, 100, key='cmp_steps',
+            input_size = int(st.number_input("Input size (look-back)", *INPUT_RANGE, key='cmp_input'))
+            max_steps = int(st.number_input("Max training steps", *STEPS_RANGE, key='cmp_steps',
                                             help="Lower = faster. Use ~50 while developing."))
-            refit = st.checkbox("Retrain the network in every window (slower)", False, key='cmp_refit')
+            refit = st.checkbox("Retrain the network in every window (slower)", key='cmp_refit')
+
+    # ---------------- save / load configuration ----------------
+    sb.subheader("4. Configuration")
+    with sb.expander("💾 Save / load configuration"):
+        settings = {field: st.session_state.get(key, defaults.get(key, 'None'))
+                    for field, (key, _rule) in rules.items()}
+        st.download_button("Save configuration (JSON)", build_config(settings),
+                           file_name="forecast_config.json", mime="application/json",
+                           key='cmp_cfg_save', use_container_width=True,
+                           help="Saves the models and back-test settings above (not the data).")
+        upload_n = st.session_state.get('cmp_cfg_n', 0)
+        config_file = st.file_uploader("Load a saved configuration", type=['json'],
+                                       key=f'cmp_cfg_file_{upload_n}')
+        message = st.session_state.pop('cmp_cfg_message', None)
+        if message:
+            getattr(st, message[0])(message[1])
+        if config_file is not None:
+            try:
+                updates, notes = parse_config(config_file.getvalue().decode('utf-8-sig'), rules)
+            except (ConfigError, UnicodeDecodeError) as e:
+                st.error(str(e) if isinstance(e, ConfigError)
+                         else "This file could not be read. Load a JSON file saved with 'Save configuration'.")
+            else:
+                text = "Configuration loaded."
+                if notes:
+                    text += " Some settings were skipped:\n" + "\n".join(f"- {n}" for n in notes)
+                st.session_state['cmp_pending_config'] = updates
+                st.session_state['cmp_cfg_message'] = ('warning' if notes else 'success', text)
+                st.session_state['cmp_cfg_n'] = upload_n + 1   # empties the uploader
+                st.rerun()
 
     # ---------------- checks ----------------
     st.subheader("Data")
@@ -212,15 +323,12 @@ def render_compare_tab(
 
     min_train = max(10,
                     2 * season_length if any(m in stats_sel for m in ['auto_arima', 'auto_ets', 'seasonal_naive']) else 0,
-                    max(lags) + 3 if ml_sel else 0,
+                    max(lags + rolling_windows) + 3 if ml_sel else 0,
                     input_size if neural_sel else 0)
-    needed = min_train + h + (n_windows - 1) * step_size
-    if len(data) < needed:
-        st.error(
-            f"Not enough data: the data has {len(data)} rows but this setup needs about {needed} "
-            f"({min_train} to train + {h} to forecast + {(n_windows - 1) * step_size} for the extra windows). "
-            f"Reduce the horizon, the number of windows or the season length."
-        )
+    try:
+        check_backtest_rows(len(data), h, n_windows, step_size, min_train)
+    except DataError as e:
+        st.error(str(e))
         return
 
     # ---------------- run ----------------
@@ -240,7 +348,8 @@ def render_compare_tab(
                 st.write(f"MLForecast: {', '.join(ML_LABELS[m] for m in ml_sel)}")
                 _run_library('MLForecast', cross_validate_ml, ML_LABELS, ml_sel,
                              frames, errors, library_of, df=df, h=h, n_windows=n_windows,
-                             step_size=step_size, freq=freq, lags=lags)
+                             step_size=step_size, freq=freq, lags=lags,
+                             rolling_windows=rolling_windows)
             if neural_sel and cross_validate_neural:
                 st.write(f"NeuralForecast: {', '.join(NEURAL_LABELS[m] for m in neural_sel)} "
                          f"(this one can take a few minutes)")
