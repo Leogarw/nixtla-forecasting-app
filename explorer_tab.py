@@ -104,6 +104,9 @@ def render_explorer(data: pd.DataFrame, season_length: int) -> None:
 
     # ---- decomposition (always of the original series)
     st.markdown(t("#### Trend, seasonality and residual"))
+    if d > 0 or D > 0:
+        st.caption(t("This decomposition is always of the ORIGINAL series, not of the differenced one above: "
+                     "it shows the trend and seasonality that the differencing is meant to remove."))
     try:
         components, used_log = _decompose(data[['ds', 'y']], season_length, multiplicative)
     except ValueError as e:
@@ -142,3 +145,7 @@ def render_explorer(data: pd.DataFrame, season_length: int) -> None:
     if not table.empty:
         st.dataframe(table, hide_index=True, use_container_width=True)
     _reading(verdict)
+    if d > 0 or D > 0:
+        st.warning(t("These tests were run on the DIFFERENCED series, so 'stationary' here means the differencing "
+                     "worked, not that the original series needs no differencing. Set both differences to 0 to "
+                     "test the original series."))
