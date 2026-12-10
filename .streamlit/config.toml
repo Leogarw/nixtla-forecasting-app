@@ -1,0 +1,10 @@
+
+# Santa Cruz (Bolivia) green accent, tuned separately for light and dark mode.
+# Only the accent color is set, so the app still follows the viewer's
+# light or dark preference.
+[theme.light]
+primaryColor = "#1E9E5A"
+ 
+[theme.dark]
+primaryColor = "#3DDC84"
+ 
