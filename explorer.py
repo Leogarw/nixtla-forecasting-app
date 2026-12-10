@@ -55,6 +55,38 @@ def transform_series(y: pd.Series, kind: str, season_length: int) -> pd.Series:
     return y
 
 
+def difference_series(y: pd.Series, d: int = 0, D: int = 0, season_length: int = 1) -> pd.Series:
+    """
+    Apply `D` seasonal differences (y_t - y_{t-m}) and then `d` regular differences
+    (y_t - y_{t-1}). Both can be 2 or more, e.g. d=2 differences twice.
+
+    Raises ValueError if there are not enough observations left (at least 10).
+    """
+    y = pd.Series(np.asarray(y, dtype=float))
+    d, D = int(d), int(D)
+    if D > 0 and season_length < 2:
+        raise ValueError("The seasonal difference needs a season length of 2 or more.")
+    lost = D * (season_length if D > 0 else 0) + d
+    if len(y) - lost < 10:
+        raise ValueError(f"These differences use {lost} observations and the series has {len(y)}, "
+                         "so fewer than 10 would be left. Use fewer differences.")
+    for _ in range(D):
+        y = y.diff(season_length).dropna()
+    for _ in range(d):
+        y = y.diff().dropna()
+    return y.reset_index(drop=True)
+
+
+def difference_label(d: int = 0, D: int = 0) -> str:
+    """Name of the transformed series, e.g. 'Seasonal difference x1 + first difference x2'."""
+    parts = []
+    if D:
+        parts.append(f"seasonal difference x{D}")
+    if d:
+        parts.append(f"{'first' if d == 1 and not D else 'regular'} difference x{d}")
+    return " + ".join(parts).capitalize() if parts else SERIES_CHOICES['original']
+
+
 # ---------------------------------------------------------------------------
 # Decomposition
 # ---------------------------------------------------------------------------
@@ -161,8 +193,9 @@ def interpret_decomposition(components: pd.DataFrame, period: int, used_log: boo
                 lines.append("The residuals grow with the level of the series, which suggests a "
                              "**multiplicative** pattern. Try the multiplicative option above.")
     elif used_log:
-        lines.append("Shown on a log scale: the components add up to the log of the series, "
-                     "so seasonal and residual values are approximately percentage changes.")
+        lines.append("Multiplicative decomposition: the series is trend x seasonal x residual. The seasonal and "
+                     "residual panels show **factors** around 1.0: for example a seasonal value of 1.20 means "
+                     "that period is about 20% above the trend, and 0.85 means about 15% below.")
     if asked_multiplicative and not used_log:
         lines.append("The multiplicative option needs strictly positive values, so the additive "
                      "decomposition was used instead.")
@@ -170,22 +203,160 @@ def interpret_decomposition(components: pd.DataFrame, period: int, used_log: boo
 
 
 def plot_decomposition(components: pd.DataFrame, used_log: bool) -> go.Figure:
-    """Four stacked panels: observed, trend, seasonal and residual."""
-    suffix = " (log scale)" if used_log else ""
-    titles = [f"Observed{suffix}", "Trend", "Seasonal", "Residual"]
+    """
+    Four stacked panels: observed, trend, seasonal and residual.
+
+    With a multiplicative decomposition (`used_log`) the components are computed on
+    the log scale; here they are converted back, so the trend is in the original
+    units and the seasonal and residual panels are factors around 1.
+    """
+    comp = components.copy()
+    if used_log:
+        for col in ['observed', 'trend', 'seasonal', 'resid']:
+            comp[col] = np.exp(comp[col])
+        titles = ["Observed", "Trend", "Seasonal (factor, 1.0 = no effect)", "Residual (factor, 1.0 = no error)"]
+        center = 1.0
+    else:
+        titles = ["Observed", "Trend", "Seasonal", "Residual"]
+        center = 0.0
     fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.05,
                         subplot_titles=titles)
     colors = ['#1f77b4', '#ff7f0e', '#2ca02c', '#7f7f7f']
     for i, col in enumerate(['observed', 'trend', 'seasonal', 'resid'], start=1):
         if col == 'resid':
-            fig.add_trace(go.Scatter(x=components['ds'], y=components[col], mode='markers',
+            fig.add_trace(go.Scatter(x=comp['ds'], y=comp[col], mode='markers',
                                      marker=dict(size=4, color=colors[i - 1]), showlegend=False), row=i, col=1)
-            fig.add_hline(y=0, line_dash='dot', line_color='gray', row=i, col=1)
+            fig.add_hline(y=center, line_dash='dot', line_color='gray', row=i, col=1)
         else:
-            fig.add_trace(go.Scatter(x=components['ds'], y=components[col], mode='lines',
+            fig.add_trace(go.Scatter(x=comp['ds'], y=comp[col], mode='lines',
                                      line=dict(color=colors[i - 1]), showlegend=False), row=i, col=1)
+            if col == 'seasonal':
+                fig.add_hline(y=center, line_dash='dot', line_color='gray', row=i, col=1)
     fig.update_layout(template='plotly_white', height=640, margin=dict(t=40, b=20))
     return fig
+
+
+# ---------------------------------------------------------------------------
+# Seasonal plot: one line per cycle (e.g. one line per year)
+# ---------------------------------------------------------------------------
+MAX_CYCLES = 12
+MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+
+def cycle_table(df: pd.DataFrame, season_length: int) -> Tuple[pd.DataFrame, str, str, Optional[List[str]]]:
+    """
+    Split the series into cycles of `season_length` observations.
+
+    Returns (table, cycle_name, x_title, tick_labels). `table` has columns
+    cycle, pos (position inside the cycle, from 1) and y. When the calendar makes
+    the cycle obvious (months in a year, quarters in a year, days in a week...) the
+    cycles follow the calendar; otherwise the series is cut every `season_length`
+    observations, counting back from the end so the latest cycle is complete.
+
+    Raises ValueError if the series has fewer than two cycles.
+    """
+    m = int(season_length)
+    if m < 2:
+        raise ValueError("The seasonal plot needs a season length of 2 or more.")
+    if len(df) < 2 * m:
+        raise ValueError(f"The seasonal plot needs at least two full cycles ({2 * m} observations); "
+                         f"the series has {len(df)}.")
+    ds = pd.to_datetime(df['ds']).reset_index(drop=True)
+    y = df['y'].reset_index(drop=True).astype(float)
+    step = ds.diff().dt.days.median() if len(ds) > 1 else np.nan
+    cycle_name, x_title, ticks = 'cycle', 'Position in the cycle', None
+    if m == 12 and 27 <= step <= 32:
+        cycle, pos, cycle_name, x_title, ticks = ds.dt.year, ds.dt.month, 'year', 'Month', MONTHS
+    elif m == 4 and 88 <= step <= 93:
+        cycle, pos, cycle_name, x_title, ticks = ds.dt.year, ds.dt.quarter, 'year', 'Quarter', ['Q1', 'Q2', 'Q3', 'Q4']
+    elif m == 7 and step == 1:
+        iso = ds.dt.isocalendar()
+        cycle = iso['year'].astype(int) * 100 + iso['week'].astype(int)
+        pos, cycle_name, x_title, ticks = ds.dt.weekday + 1, 'week', 'Day of the week', WEEKDAYS
+    elif m in (365, 366) and step == 1:
+        cycle, pos, cycle_name, x_title = ds.dt.year, ds.dt.dayofyear, 'year', 'Day of the year'
+    elif m == 24 and step < 1:
+        cycle, pos, cycle_name, x_title = ds.dt.strftime('%Y-%m-%d'), ds.dt.hour + 1, 'day', 'Hour'
+    else:
+        idx = np.arange(len(y))[::-1]               # count back from the end
+        cycle = pd.Series(-(idx // m))
+        pos = pd.Series(m - (idx % m))
+        cycle_name = 'cycle'
+    table = pd.DataFrame({'cycle': cycle.to_numpy(), 'pos': pos.to_numpy(), 'y': y.to_numpy()})
+    return table, cycle_name, x_title, ticks
+
+
+def _complete_cycles(table: pd.DataFrame, season_length: int) -> List:
+    """Cycles that have a value in every position (the first or last one may be partial)."""
+    sizes = table.groupby('cycle')['pos'].nunique()
+    full = sizes.max() if len(sizes) else 0
+    return [c for c, n in sizes.items() if n == full] if full >= 2 else []
+
+
+def plot_cycles(table: pd.DataFrame, cycle_name: str, x_title: str, ticks: Optional[List[str]]) -> go.Figure:
+    """One line per cycle, light for old cycles and dark for recent ones, plus the average."""
+    cycles = sorted(table['cycle'].unique())[-MAX_CYCLES:]
+    old, new = (187, 212, 240), (8, 48, 107)
+    fig = go.Figure()
+    for i, c in enumerate(cycles):
+        frac = i / max(1, len(cycles) - 1)
+        color = "rgb(%d,%d,%d)" % tuple(int(o + (n - o) * frac) for o, n in zip(old, new))
+        g = table[table['cycle'] == c].sort_values('pos')
+        fig.add_trace(go.Scatter(x=g['pos'], y=g['y'], mode='lines+markers', name=str(c),
+                                 line=dict(color=color, width=3.5 if i == len(cycles) - 1 else 1.8),
+                                 marker=dict(size=4)))
+    mean = table[table['cycle'].isin(cycles)].groupby('pos')['y'].mean().reset_index()
+    fig.add_trace(go.Scatter(x=mean['pos'], y=mean['y'], mode='lines', name='Average',
+                             line=dict(color='#ff7f0e', width=3, dash='dash')))
+    fig.update_layout(template='plotly_white', height=380, margin=dict(t=20, b=20),
+                      xaxis_title=x_title, yaxis_title='Value',
+                      legend=dict(title=cycle_name.capitalize(), orientation='v'))
+    if ticks:
+        fig.update_xaxes(tickmode='array', tickvals=list(range(1, len(ticks) + 1)), ticktext=ticks)
+    return fig
+
+
+def interpret_cycles(table: pd.DataFrame, season_length: int, cycle_name: str) -> str:
+    """Plain-language reading of the seasonal plot."""
+    cycles = [c for c in _complete_cycles(table, season_length)][-MAX_CYCLES:]
+    if len(cycles) < 2:
+        return "There are fewer than two complete cycles, so the pattern cannot be compared yet."
+    profiles = []
+    for c in cycles:
+        g = table[table['cycle'] == c].sort_values('pos')['y'].to_numpy()
+        profiles.append(g - g.mean())
+    profiles = np.array(profiles)
+    n = len(profiles)
+    pairs = [np.corrcoef(profiles[i], profiles[j])[0, 1] for i in range(n) for j in range(i + 1, n)
+             if np.std(profiles[i]) > 0 and np.std(profiles[j]) > 0]
+    agreement = float(np.mean(pairs)) if pairs else 0.0
+    lines = []
+    if agreement >= 0.8:
+        lines.append(f"**The {cycle_name}s follow almost the same shape (average similarity {agreement:.2f}).** "
+                     "That is a strong, stable seasonal pattern: the same periods are high and low every "
+                     f"{cycle_name}.")
+    elif agreement >= 0.5:
+        lines.append(f"**The {cycle_name}s share part of the same shape (average similarity {agreement:.2f}).** "
+                     "There is a seasonal pattern, but it is not perfectly stable.")
+    else:
+        lines.append(f"**The {cycle_name}s do not follow a common shape (average similarity {agreement:.2f}).** "
+                     "There is little evidence of seasonality for this season length. Check the season length "
+                     "in the sidebar.")
+    means = np.array([table[table['cycle'] == c]['y'].mean() for c in cycles])
+    if n >= 3 and np.std(means) > 0:
+        slope = float(np.corrcoef(np.arange(n), means)[0, 1])
+        if slope >= 0.8:
+            lines.append(f"The lines are stacked from bottom to top: each {cycle_name} is higher than the "
+                         "previous one, which points to an **upward trend**.")
+        elif slope <= -0.8:
+            lines.append(f"The lines are stacked from top to bottom: each {cycle_name} is lower than the "
+                         "previous one, which points to a **downward trend**.")
+    amp = [float(np.ptp(table[table['cycle'] == c]['y'])) for c in cycles]
+    if amp[0] > 0 and amp[-1] / amp[0] > 1.3:
+        lines.append(f"The seasonal swings are larger in recent {cycle_name}s than in the first ones. When the swings "
+                     "grow with the level, the pattern is **multiplicative**: try that option in the decomposition.")
+    return "\n\n".join(lines)
 
 
 # ---------------------------------------------------------------------------

@@ -91,7 +91,8 @@ def leaderboard(
     -------
     pd.DataFrame
         One row per model: rank, model, library, MAE, RMSE, MAPE, sMAPE,
-        MAE_std (spread of the MAE across windows), windows.
+        MAE_std (spread of the MAE across windows), windows, windows_won
+        (number of windows in which the model had the lowest MAE).
     """
     wm = window_metrics(cv)
     board = wm.groupby('model').agg(
@@ -102,6 +103,10 @@ def leaderboard(
         MAE_std=('MAE', 'std'),
         windows=('cutoff', 'nunique'),
     ).reset_index()
+
+    # in how many windows was each model the best one (lowest MAE)?
+    winners = wm.loc[wm.groupby(['unique_id', 'cutoff'])['MAE'].idxmin(), 'model']
+    board['windows_won'] = board['model'].map(winners.value_counts()).fillna(0).astype(int)
 
     if benchmark is not None and benchmark in set(board['model']):
         bench_mae = float(board.loc[board['model'] == benchmark, 'MAE'].iloc[0])

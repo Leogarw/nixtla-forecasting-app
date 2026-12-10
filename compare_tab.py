@@ -21,6 +21,10 @@ import streamlit as st
 from config_io import ConfigError, build_config, parse_config
 from data_loading import DataError, check_backtest_rows
 from evaluation import leaderboard, merge_cv_results, window_metrics
+try:
+    from model_info import selected_configs
+except Exception:      # optional feature: the app works without it
+    selected_configs = None
 from explorer_tab import render_explorer
 from insights import build_insights
 
@@ -129,6 +133,26 @@ SEASON_RANGE, INPUT_RANGE, STEPS_RANGE = (1, 365), (2, 200), (10, 2000)
 DATA_DEPENDENT_KEYS = ['cmp_h', 'cmp_step', 'cmp_freq', 'cmp_season', 'cmp_input']
 
 
+DIFF_NONE = "None"
+DIFF_FIRST = "First difference"
+DIFF_SEASONAL = "Seasonal difference"
+DIFF_CHOICES = [DIFF_NONE, DIFF_FIRST, DIFF_SEASONAL]
+
+
+def _highlight_winner(row: pd.Series) -> List[str]:
+    """Style for the leaderboard: the first row (the winner) is green and bold."""
+    style = 'background-color: rgba(30, 158, 90, 0.28); font-weight: 700' if row.name == 0 else ''
+    return [style] * len(row)
+
+
+def _leaderboard_view(board: pd.DataFrame):
+    """The leaderboard as shown on screen: winner highlighted and marked with a trophy."""
+    shown = board.copy()
+    shown['model'] = shown['model'].astype(object)
+    shown.loc[0, 'model'] = '🏆 ' + str(shown.loc[0, 'model'])
+    return shown.style.apply(_highlight_winner, axis=1).format(precision=3)
+
+
 def _default_settings(data: pd.DataFrame, frequency_options: Dict[str, str],
                       metadata: Dict[str, Any]) -> Dict[str, Any]:
     """Starting value of every sidebar widget, keyed by its session-state key."""
@@ -148,6 +172,7 @@ def _default_settings(data: pd.DataFrame, frequency_options: Dict[str, str],
         'cmp_season': int(metadata.get('season_length', 12)),
         'cmp_lags': '1,12',
         'cmp_roll': '',
+        'cmp_diff': DIFF_NONE,
         'cmp_input': min(12, max(INPUT_RANGE[0], len(data) // 4)),
         'cmp_steps': 100,
         'cmp_refit': False,
@@ -170,6 +195,7 @@ def _config_rules(frequency_options: Dict[str, str]) -> Dict[str, tuple]:
         'season_length': ('cmp_season', ('int', *SEASON_RANGE)),
         'lags': ('cmp_lags', ('int_list', 1, False)),
         'moving_averages': ('cmp_roll', ('int_list', 2, True)),
+        'ml_difference': ('cmp_diff', ('choice', DIFF_CHOICES)),
         'neural_input_size': ('cmp_input', ('int', *INPUT_RANGE)),
         'neural_max_steps': ('cmp_steps', ('int', *STEPS_RANGE)),
         'neural_refit': ('cmp_refit', ('bool',)),
@@ -266,17 +292,35 @@ def render_compare_tab(
     freq = frequency_options[sb.selectbox("Frequency", list(frequency_options.keys()), key='cmp_freq')]
     season_length = int(sb.number_input("Season length", *SEASON_RANGE, key='cmp_season'))
 
-    lags, rolling_windows = [1, 12], []
+    lags, rolling_windows, target_diffs = [1, 12], [], []
     input_size = int(st.session_state.get('cmp_input', defaults['cmp_input']))
     max_steps = int(st.session_state.get('cmp_steps', defaults['cmp_steps']))
     refit = bool(st.session_state.get('cmp_refit', False))
     if ml_sel:
         with sb.expander("ML parameters"):
-            lags_text = st.text_input("Lags (comma-separated)", key='cmp_lags')
+            lags_text = st.text_input(
+                "Lags (comma-separated)", key='cmp_lags',
+                help="A lag is a past value of the series used as an input of the model. Lag 1 is the previous "
+                     "period and lag 12 is 12 periods ago (the same month last year, for monthly data). "
+                     "'1,12' means exactly those two lags, not every lag from 1 to 12: to use all of them write "
+                     "1,2,3,...,12. Each lag removes one row from the start of the training data.")
             roll_text = st.text_input(
                 "Moving averages (window sizes, optional)", key='cmp_roll',
                 help="E.g. 3,12 adds the average of the previous 3 and the previous 12 values "
                      "as extra features. Leave empty for none.")
+            diff_choice = st.selectbox(
+                "Remove trend before training", DIFF_CHOICES, key='cmp_diff',
+                help="Tree models (LightGBM, Random Forest, XGBoost) cannot predict values outside the range "
+                     "they saw while training, so with a trending series their forecast flattens out. Training "
+                     "on differences fixes this, and the forecasts are converted back automatically. "
+                     "'First difference' removes a trend; 'Seasonal difference' removes the trend and the "
+                     "seasonal pattern (it uses the season length).")
+        if diff_choice == DIFF_FIRST:
+            target_diffs = [1]
+        elif diff_choice == DIFF_SEASONAL:
+            target_diffs = [season_length] if season_length >= 2 else []
+            if season_length < 2:
+                st.sidebar.error("The seasonal difference needs a season length of 2 or more. Ignoring it.")
         try:
             lags = [int(x) for x in lags_text.split(',') if x.strip()]
             if not lags or min(lags) < 1:
@@ -349,7 +393,7 @@ def render_compare_tab(
 
         min_train = max(10,
                         2 * season_length if any(m in stats_sel for m in ['auto_arima', 'auto_ets', 'seasonal_naive']) else 0,
-                        max(lags + rolling_windows) + 3 if ml_sel else 0,
+                        max(lags + rolling_windows) + sum(target_diffs) + 3 if ml_sel else 0,
                         input_size if neural_sel else 0)
         try:
             check_backtest_rows(len(data), h, n_windows, step_size, min_train)
@@ -375,7 +419,7 @@ def render_compare_tab(
                     _run_library('MLForecast', cross_validate_ml, ML_LABELS, ml_sel,
                                  frames, errors, library_of, df=df, h=h, n_windows=n_windows,
                                  step_size=step_size, freq=freq, lags=lags,
-                                 rolling_windows=rolling_windows)
+                                 rolling_windows=rolling_windows, target_diffs=target_diffs)
                 if neural_sel and cross_validate_neural:
                     st.write(f"NeuralForecast: {', '.join(NEURAL_LABELS[m] for m in neural_sel)} "
                              f"(this one can take a few minutes)")
@@ -389,10 +433,19 @@ def render_compare_tab(
                     status.update(label="Nothing could be run", state='error')
 
             if frames:
+                cv_all = merge_cv_results(frames)
+                configs = None
+                if selected_configs and any(m in stats_sel for m in ('auto_arima', 'auto_ets')):
+                    try:
+                        configs = selected_configs(df, cv_all['cutoff'].unique(), stats_sel,
+                                                   freq, season_length)
+                    except Exception:
+                        configs = None     # display only: never block the results
                 st.session_state['cmp_result'] = {
-                    'cv': merge_cv_results(frames), 'history': df,
+                    'cv': cv_all, 'history': df,
                     'errors': errors, 'library_of': library_of,
                     'refit': refit if neural_sel else None,
+                    'configs': configs,
                 }
             else:
                 st.session_state.pop('cmp_result', None)
@@ -414,16 +467,34 @@ def render_compare_tab(
         best = board.iloc[0]
         st.success(f"Best model: **{best['model']}** (MAE {best['MAE']:.3f}, "
                    f"averaged over {int(best['windows'])} windows).")
-        st.dataframe(board, use_container_width=True, hide_index=True)
+        st.dataframe(_leaderboard_view(board), use_container_width=True, hide_index=True)
         with st.expander("How to read this table"):
             st.markdown(
                 "- **MAE / RMSE / MAPE / sMAPE** are computed in each window and then averaged. Lower is better.\n"
+                "- **windows_won** is in how many windows the model had the lowest MAE. A model can have the "
+                "best average and still win few windows, which means it is not consistent.\n"
                 "- **MAE_std** is how much the MAE changes from window to window: a small value means a stable model.\n"
                 "- **vs_benchmark_%** is the MAE improvement over the benchmark. Negative = worse than the benchmark.\n"
                 "- A model that cannot beat a simple benchmark is not worth its complexity."
             )
         st.download_button("Download leaderboard CSV", board.to_csv(index=False),
                            "leaderboard.csv", "text/csv", key='cmp_dl')
+
+        configs = result.get('configs')
+        if configs is not None and len(configs):
+            with st.expander("🔧 Settings chosen by AutoARIMA and AutoETS", expanded=True):
+                st.caption("These two models pick their own settings by trying candidates and keeping the one "
+                           "with the lowest AICc. They are refitted in every window, so the choice can change.")
+                st.dataframe(configs, use_container_width=True, hide_index=True)
+                st.markdown(
+                    "- **ARIMA(p,d,q)(P,D,Q)[m]**: p = past values used, d = differences taken to remove the trend, "
+                    "q = past errors used. The second group is the same for the seasonal part, and m is the season length.\n"
+                    "- **ETS(Error, Trend, Seasonal)**: **A** additive, **M** multiplicative, **N** none, "
+                    "**Ad** additive damped trend (the trend flattens out). For example, ETS(M,A,M) has a multiplicative "
+                    "error, an additive trend and multiplicative seasonality.\n"
+                    "- **AICc** measures fit with a penalty for complexity. Lower is better, but it is only comparable "
+                    "between models of the same family and the same data."
+                )
 
         _render_insights(build_insights(cv, board, benchmark=bench, library_of=result['library_of'],
                                         neural_refit=result.get('refit')))
