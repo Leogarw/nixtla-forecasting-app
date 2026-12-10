@@ -423,6 +423,8 @@ def main():
 
     # Header
     st.title("📈 Time Series Forecasting App")
+    st.markdown("*Numbers are silent. Analysis gives them a voice.*")
+    st.divider()
     st.markdown("""
     This app supports three forecasting paradigms using Nixtla's ecosystem:
     - **StatsForecast**: Statistical models (ARIMA, ETS, etc.)
