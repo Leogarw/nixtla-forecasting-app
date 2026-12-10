@@ -117,15 +117,27 @@ def forecast_future(
                 target_transforms = [Differences(list(target_diffs))]
             mlf = MLForecast(models=models, freq=freq, lags=lags, lag_transforms=lag_transforms,
                              target_transforms=target_transforms)
-            fc, with_bands = None, False
+            fc, with_bands, last_error = None, False, ''
             try:
                 from mlforecast.utils import PredictionIntervals
-                mlf.fit(df, prediction_intervals=PredictionIntervals(n_windows=CONFORMAL_WINDOWS, h=h))
-                fc = _tidy(mlf.predict(h, level=[level]))
-                with_bands = True
-            except Exception as e:  # noqa: BLE001  (not enough data for conformal intervals, etc.)
-                out['notes'].append("MLForecast: the intervals could not be built (the series is probably too "
-                                    f"short for the horizon: {str(e)[:120]}). Showing the forecast only.")
+                # conformal intervals need `n_windows` extra windows of `h` rows; try 2 and then 1
+                for n_windows in (CONFORMAL_WINDOWS, 1):
+                    try:
+                        mlf.fit(df, prediction_intervals=PredictionIntervals(n_windows=n_windows, h=h))
+                        fc = _tidy(mlf.predict(h, level=[level]))
+                        with_bands = True
+                        break
+                    except Exception as e:  # noqa: BLE001
+                        last_error = str(e)
+            except Exception as e:  # noqa: BLE001
+                last_error = str(e)
+            if not with_bands:
+                out['notes'].append(
+                    "MLForecast: the interval could not be built, so only the forecast is shown. The usual causes "
+                    "are (1) too few rows for this horizon (conformal intervals need roughly "
+                    f"{CONFORMAL_WINDOWS} x {h} extra rows after the lags and differences), so try fewer periods "
+                    "to forecast, or (2) a Frequency in the sidebar that does not match the dates of the data. "
+                    f"Library message: {last_error[:140]}")
                 mlf.fit(df)
                 fc = _tidy(mlf.predict(h))
             for m in ml_sel:
