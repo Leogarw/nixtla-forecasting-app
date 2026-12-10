@@ -26,6 +26,7 @@ try:
 except Exception:      # optional feature: the app works without it
     selected_configs = None
 from explorer_tab import render_explorer
+from forecast_tab import render_forecast
 from insights import build_insights
 
 sys.path.insert(0, str(Path(__file__).parent / 'full_pipeline'))
@@ -215,6 +216,7 @@ def _init_state(defaults: Dict[str, Any], data: pd.DataFrame, metadata: Dict[str
         for key in DATA_DEPENDENT_KEYS:       # new dataset: reset what depends on it
             st.session_state[key] = defaults[key]
         st.session_state.pop('cmp_result', None)   # and forget results computed on the old data
+        st.session_state.pop('fc_result', None)
         st.session_state['cmp_signature'] = signature
     for key, value in defaults.items():
         st.session_state.setdefault(key, value)
@@ -373,9 +375,21 @@ def render_compare_tab(
                 st.rerun()
 
     # ---------------- tabs ----------------
-    tab_explore, tab_backtest = st.tabs(["🔎 Data Explorer", "🏁 Back-test & results"])
+    tab_explore, tab_backtest, tab_forecast = st.tabs(
+        ["🔎 Data Explorer", "🏁 Back-test & results", "🔮 Forecast"])
     with tab_explore:
         render_explorer(data, season_length)
+
+    with tab_forecast:
+        saved = st.session_state.get('cmp_result')
+        best = None
+        if saved:
+            try:
+                best = str(leaderboard(saved['cv']).iloc[0]['model'])
+            except Exception:      # the winner is only a default for the interval selector
+                best = None
+        render_forecast(data[['ds', 'y']], freq, season_length, stats_sel, ml_sel, neural_sel, lags,
+                        rolling_windows, target_diffs, input_size, max_steps, h, best_model=best)
 
     with tab_backtest:
         # ---------------- checks ----------------
