@@ -18,6 +18,12 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+try:
+    from i18n import t
+except Exception:      # translations are optional: without them the app is simply in English
+    def t(text):
+        return text
+
 from config_io import ConfigError, build_config, parse_config
 from data_loading import DataError, check_backtest_rows
 from evaluation import leaderboard, merge_cv_results, window_metrics
@@ -112,18 +118,18 @@ def plot_top_models(
 
 def _render_insights(ins: Dict[str, Any]) -> None:
     """Draw the written summary built by insights.build_insights."""
-    st.header("🧠 Forecast Insights")
-    st.caption("Written automatically from the leaderboard with simple rules. No AI service is involved, "
-               "and the text says so when the evidence is weak.")
+    st.header(t("🧠 Forecast Insights"))
+    st.caption(t("Written automatically from the leaderboard with simple rules. No AI service is involved, "
+               "and the text says so when the evidence is weak."))
     st.subheader(ins['headline'])
     st.markdown(ins['best'])
     if ins['observations']:
-        st.markdown("**Key observations**")
+        st.markdown(t("**Key observations**"))
         st.markdown("\n".join(f"- {o}" for o in ins['observations']))
-    st.markdown("**Recommendation**")
+    st.markdown(t("**Recommendation**"))
     (st.success if ins['status'] == 'clear' else st.info)(ins['recommendation'])
     if ins['caveats']:
-        with st.expander("Things to keep in mind"):
+        with st.expander(t("Things to keep in mind")):
             st.markdown("\n".join(f"- {c}" for c in ins['caveats']))
 
 
@@ -240,15 +246,15 @@ def render_compare_tab(
         Sample-dataset hints: 'freq', 'season_length', 'recommended_horizon'.
     """
     metadata = metadata or {}
-    st.header("🏁 Compare models (rolling back-test)")
+    st.header(t("🏁 Compare models (rolling back-test)"))
     st.markdown(
-        "Several models are trained in **one run** and tested on **several "
+        t("Several models are trained in **one run** and tested on **several "
         "time windows** (`cross_validation`). The metrics are averaged over "
-        "the windows and the models are ranked in a leaderboard."
+        "the windows and the models are ranked in a leaderboard.")
     )
 
     for lib, err in IMPORT_ERRORS.items():
-        st.warning(f"{lib} is not available and will be skipped: {err}")
+        st.warning(t('{0} is not available and will be skipped: {1}').format(lib, err))
 
     # ---------------- state: defaults, then a pending loaded configuration ----------------
     defaults = _default_settings(data, frequency_options, metadata)
@@ -260,17 +266,17 @@ def render_compare_tab(
 
     # ---------------- sidebar ----------------
     sb = st.sidebar
-    sb.subheader("2. Models to compare")
+    sb.subheader(t("2. Models to compare"))
     stats_sel = sb.multiselect(
-        "StatsForecast (statistical)", STATS_OFFERED,
+        t("StatsForecast (statistical)"), STATS_OFFERED,
         format_func=lambda m: STATS_LABELS[m], key='cmp_stats',
     ) if STATS_OFFERED else []
     ml_sel = sb.multiselect(
-        "MLForecast (machine learning)", ML_OFFERED,
+        t("MLForecast (machine learning)"), ML_OFFERED,
         format_func=lambda m: ML_LABELS[m], key='cmp_ml',
     ) if ML_OFFERED else []
     neural_sel = sb.multiselect(
-        "NeuralForecast (neural networks)", NEURAL_OFFERED,
+        t("NeuralForecast (neural networks)"), NEURAL_OFFERED,
         format_func=lambda m: NEURAL_LABELS[m], key='cmp_neural',
     ) if NEURAL_OFFERED else []
 
@@ -280,81 +286,81 @@ def render_compare_tab(
     if st.session_state.get('cmp_bench') not in bench_options:   # e.g. its model was deselected
         st.session_state['cmp_bench'] = next((b for b in ['SeasonalNaive', 'Naive'] if b in chosen), 'None')
     benchmark = sb.selectbox(
-        "Benchmark to beat", bench_options, key='cmp_bench',
-        help="The leaderboard shows how much better (or worse) each model is than this one.",
+        t("Benchmark to beat"), bench_options, key='cmp_bench',
+        help=t("The leaderboard shows how much better (or worse) each model is than this one."),
     )
 
-    sb.subheader("3. Back-test settings")
-    h = int(sb.number_input("Horizon (h)", *H_RANGE, key='cmp_h',
-                            help="Steps forecast in every window."))
-    n_windows = int(sb.number_input("Number of windows", *WINDOWS_RANGE, key='cmp_windows',
-                                    help="How many times the series is cut and re-tested."))
-    step_size = int(sb.number_input("Step between windows", *STEP_RANGE, key='cmp_step',
-                                    help="Distance between two cutoffs. Equal to h = windows do not overlap."))
-    freq = frequency_options[sb.selectbox("Frequency", list(frequency_options.keys()), key='cmp_freq')]
-    season_length = int(sb.number_input("Season length", *SEASON_RANGE, key='cmp_season'))
+    sb.subheader(t("3. Back-test settings"))
+    h = int(sb.number_input(t("Horizon (h)"), *H_RANGE, key='cmp_h',
+                            help=t("Steps forecast in every window.")))
+    n_windows = int(sb.number_input(t("Number of windows"), *WINDOWS_RANGE, key='cmp_windows',
+                                    help=t("How many times the series is cut and re-tested.")))
+    step_size = int(sb.number_input(t("Step between windows"), *STEP_RANGE, key='cmp_step',
+                                    help=t("Distance between two cutoffs. Equal to h = windows do not overlap.")))
+    freq = frequency_options[sb.selectbox(t("Frequency"), list(frequency_options.keys()), key='cmp_freq')]
+    season_length = int(sb.number_input(t("Season length"), *SEASON_RANGE, key='cmp_season'))
 
     lags, rolling_windows, target_diffs = [1, 12], [], []
     input_size = int(st.session_state.get('cmp_input', defaults['cmp_input']))
     max_steps = int(st.session_state.get('cmp_steps', defaults['cmp_steps']))
     refit = bool(st.session_state.get('cmp_refit', False))
     if ml_sel:
-        with sb.expander("ML parameters"):
+        with sb.expander(t("ML parameters")):
             lags_text = st.text_input(
-                "Lags (comma-separated)", key='cmp_lags',
-                help="A lag is a past value of the series used as an input of the model. Lag 1 is the previous "
+                t("Lags (comma-separated)"), key='cmp_lags',
+                help=t("A lag is a past value of the series used as an input of the model. Lag 1 is the previous "
                      "period and lag 12 is 12 periods ago (the same month last year, for monthly data). "
                      "'1,12' means exactly those two lags, not every lag from 1 to 12: to use all of them write "
-                     "1,2,3,...,12. Each lag removes one row from the start of the training data.")
+                     "1,2,3,...,12. Each lag removes one row from the start of the training data."))
             roll_text = st.text_input(
-                "Moving averages (window sizes, optional)", key='cmp_roll',
-                help="E.g. 3,12 adds the average of the previous 3 and the previous 12 values "
-                     "as extra features. Leave empty for none.")
+                t("Moving averages (window sizes, optional)"), key='cmp_roll',
+                help=t("E.g. 3,12 adds the average of the previous 3 and the previous 12 values "
+                     "as extra features. Leave empty for none."))
             diff_choice = st.selectbox(
-                "Remove trend before training", DIFF_CHOICES, key='cmp_diff',
-                help="Tree models (LightGBM, Random Forest, XGBoost) cannot predict values outside the range "
+                t("Remove trend before training"), DIFF_CHOICES, key='cmp_diff',
+                help=t("Tree models (LightGBM, Random Forest, XGBoost) cannot predict values outside the range "
                      "they saw while training, so with a trending series their forecast flattens out. Training "
                      "on differences fixes this, and the forecasts are converted back automatically. "
                      "'First difference' removes a trend; 'Seasonal difference' removes the trend and the "
-                     "seasonal pattern (it uses the season length).")
+                     "seasonal pattern (it uses the season length)."))
         if diff_choice == DIFF_FIRST:
             target_diffs = [1]
         elif diff_choice == DIFF_SEASONAL:
             target_diffs = [season_length] if season_length >= 2 else []
             if season_length < 2:
-                st.sidebar.error("The seasonal difference needs a season length of 2 or more. Ignoring it.")
+                st.sidebar.error(t("The seasonal difference needs a season length of 2 or more. Ignoring it."))
         try:
             lags = [int(x) for x in lags_text.split(',') if x.strip()]
             if not lags or min(lags) < 1:
                 raise ValueError
         except ValueError:
-            st.sidebar.error("Lags must be positive integers, e.g. 1,12. Using 1,12.")
+            st.sidebar.error(t("Lags must be positive integers, e.g. 1,12. Using 1,12."))
             lags = [1, 12]
         try:
             rolling_windows = [int(x) for x in roll_text.split(',') if x.strip()]
             if any(w < 2 for w in rolling_windows):
                 raise ValueError
         except ValueError:
-            st.sidebar.error("Moving-average windows must be integers of 2 or more, e.g. 3,12. Ignoring them.")
+            st.sidebar.error(t("Moving-average windows must be integers of 2 or more, e.g. 3,12. Ignoring them."))
             rolling_windows = []
     if neural_sel:
-        with sb.expander("Neural parameters"):
-            input_size = int(st.number_input("Input size (look-back)", *INPUT_RANGE, key='cmp_input'))
-            max_steps = int(st.number_input("Max training steps", *STEPS_RANGE, key='cmp_steps',
-                                            help="Lower = faster. Use ~50 while developing."))
-            refit = st.checkbox("Retrain the network in every window (slower)", key='cmp_refit')
+        with sb.expander(t("Neural parameters")):
+            input_size = int(st.number_input(t("Input size (look-back)"), *INPUT_RANGE, key='cmp_input'))
+            max_steps = int(st.number_input(t("Max training steps"), *STEPS_RANGE, key='cmp_steps',
+                                            help=t("Lower = faster. Use ~50 while developing.")))
+            refit = st.checkbox(t("Retrain the network in every window (slower)"), key='cmp_refit')
 
     # ---------------- save / load configuration ----------------
-    sb.subheader("4. Configuration")
-    with sb.expander("💾 Save / load configuration"):
+    sb.subheader(t("4. Configuration"))
+    with sb.expander(t("💾 Save / load configuration")):
         settings = {field: st.session_state.get(key, defaults.get(key, 'None'))
                     for field, (key, _rule) in rules.items()}
-        st.download_button("Save configuration (JSON)", build_config(settings),
+        st.download_button(t("Save configuration (JSON)"), build_config(settings),
                            file_name="forecast_config.json", mime="application/json",
                            key='cmp_cfg_save', use_container_width=True,
-                           help="Saves the models and back-test settings above (not the data).")
+                           help=t("Saves the models and back-test settings above (not the data)."))
         upload_n = st.session_state.get('cmp_cfg_n', 0)
-        config_file = st.file_uploader("Load a saved configuration", type=['json'],
+        config_file = st.file_uploader(t("Load a saved configuration"), type=['json'],
                                        key=f'cmp_cfg_file_{upload_n}')
         message = st.session_state.pop('cmp_cfg_message', None)
         if message:
@@ -376,7 +382,7 @@ def render_compare_tab(
 
     # ---------------- tabs ----------------
     tab_explore, tab_backtest, tab_forecast = st.tabs(
-        ["🔎 Data Explorer", "🏁 Back-test & results", "🔮 Forecast"])
+        [t("🔎 Data Explorer"), t("🏁 Back-test & results"), t("🔮 Forecast")])
     with tab_explore:
         render_explorer(data, season_length)
 
@@ -393,17 +399,16 @@ def render_compare_tab(
 
     with tab_backtest:
         # ---------------- checks ----------------
-        st.subheader("Data")
+        st.subheader(t("Data"))
         series_fig = go.Figure(go.Scatter(x=data['ds'], y=data['y'], mode='lines'))
         series_fig.update_layout(template='plotly_white', height=250, margin=dict(t=10, b=10))
         st.plotly_chart(series_fig, use_container_width=True)
 
         if not chosen:
-            st.info("👈 Select at least one model in the sidebar.")
+            st.info(t("👈 Select at least one model in the sidebar."))
             return
         if len(chosen) < 4:
-            st.info(f"Track 2 asks for at least 4 models (2 StatsForecast + 1 MLForecast + "
-                    f"1 NeuralForecast). You selected {len(chosen)}.")
+            st.info(t('Track 2 asks for at least 4 models (2 StatsForecast + 1 MLForecast + 1 NeuralForecast). You selected {0}.').format(len(chosen)))
 
         min_train = max(10,
                         2 * season_length if any(m in stats_sel for m in ['auto_arima', 'auto_ets', 'seasonal_naive']) else 0,
@@ -416,27 +421,26 @@ def render_compare_tab(
             return
 
         # ---------------- run ----------------
-        if st.button("Run back-test", type="primary", use_container_width=True, key='cmp_run'):
+        if st.button(t("Run back-test"), type="primary", use_container_width=True, key='cmp_run'):
             df = data[['ds', 'y']].copy()
             df.insert(0, 'unique_id', '1')
             frames: List[pd.DataFrame] = []
             errors: Dict[str, str] = {}
             library_of: Dict[str, str] = {}
-            with st.status("Running the back-test...", expanded=True) as status:
+            with st.status(t("Running the back-test..."), expanded=True) as status:
                 if stats_sel and cross_validate_stats:
-                    st.write(f"StatsForecast: {', '.join(STATS_LABELS[m] for m in stats_sel)}")
+                    st.write(t('StatsForecast: {0}').format(', '.join(STATS_LABELS[m] for m in stats_sel)))
                     _run_library('StatsForecast', cross_validate_stats, STATS_LABELS, stats_sel,
                                  frames, errors, library_of, df=df, h=h, n_windows=n_windows,
                                  step_size=step_size, freq=freq, season_length=season_length)
                 if ml_sel and cross_validate_ml:
-                    st.write(f"MLForecast: {', '.join(ML_LABELS[m] for m in ml_sel)}")
+                    st.write(t('MLForecast: {0}').format(', '.join(ML_LABELS[m] for m in ml_sel)))
                     _run_library('MLForecast', cross_validate_ml, ML_LABELS, ml_sel,
                                  frames, errors, library_of, df=df, h=h, n_windows=n_windows,
                                  step_size=step_size, freq=freq, lags=lags,
                                  rolling_windows=rolling_windows, target_diffs=target_diffs)
                 if neural_sel and cross_validate_neural:
-                    st.write(f"NeuralForecast: {', '.join(NEURAL_LABELS[m] for m in neural_sel)} "
-                             f"(this one can take a few minutes)")
+                    st.write(t('NeuralForecast: {0} (this one can take a few minutes)').format(', '.join(NEURAL_LABELS[m] for m in neural_sel)))
                     _run_library('NeuralForecast', cross_validate_neural, NEURAL_LABELS, neural_sel,
                                  frames, errors, library_of, df=df, h=h, n_windows=n_windows,
                                  step_size=step_size, freq=freq, input_size=input_size,
@@ -464,7 +468,7 @@ def render_compare_tab(
             else:
                 st.session_state.pop('cmp_result', None)
                 for lib, err in errors.items():
-                    st.error(f"{lib} failed: {err}")
+                    st.error(t('{0} failed: {1}').format(lib, err))
 
         # ---------------- results ----------------
         result = st.session_state.get('cmp_result')
@@ -472,57 +476,56 @@ def render_compare_tab(
             return
         cv, history = result['cv'], result['history']
         for lib, err in result['errors'].items():
-            st.warning(f"{lib} failed and is not in the results: {err}")
+            st.warning(t('{0} failed and is not in the results: {1}').format(lib, err))
 
         bench = None if benchmark == 'None' else benchmark
         board = leaderboard(cv, benchmark=bench, library_of=result['library_of'])
 
-        st.header("🏆 Leaderboard")
+        st.header(t("🏆 Leaderboard"))
         best = board.iloc[0]
-        st.success(f"Best model: **{best['model']}** (MAE {best['MAE']:.3f}, "
-                   f"averaged over {int(best['windows'])} windows).")
+        st.success(t('Best model: **{0}** (MAE {1:.3f}, averaged over {2} windows).').format(best['model'], best['MAE'], int(best['windows'])))
         st.dataframe(_leaderboard_view(board), use_container_width=True, hide_index=True)
-        with st.expander("How to read this table"):
+        with st.expander(t("How to read this table")):
             st.markdown(
-                "- **MAE / RMSE / MAPE / sMAPE** are computed in each window and then averaged. Lower is better.\n"
+                t("- **MAE / RMSE / MAPE / sMAPE** are computed in each window and then averaged. Lower is better.\n"
                 "- **windows_won** is in how many windows the model had the lowest MAE. A model can have the "
                 "best average and still win few windows, which means it is not consistent.\n"
                 "- **MAE_std** is how much the MAE changes from window to window: a small value means a stable model.\n"
                 "- **vs_benchmark_%** is the MAE improvement over the benchmark. Negative = worse than the benchmark.\n"
-                "- A model that cannot beat a simple benchmark is not worth its complexity."
+                "- A model that cannot beat a simple benchmark is not worth its complexity.")
             )
-        st.download_button("Download leaderboard CSV", board.to_csv(index=False),
+        st.download_button(t("Download leaderboard CSV"), board.to_csv(index=False),
                            "leaderboard.csv", "text/csv", key='cmp_dl')
 
         configs = result.get('configs')
         if configs is not None and len(configs):
-            with st.expander("🔧 Settings chosen by AutoARIMA and AutoETS", expanded=True):
-                st.caption("These two models pick their own settings by trying candidates and keeping the one "
-                           "with the lowest AICc. They are refitted in every window, so the choice can change.")
+            with st.expander(t("🔧 Settings chosen by AutoARIMA and AutoETS"), expanded=True):
+                st.caption(t("These two models pick their own settings by trying candidates and keeping the one "
+                           "with the lowest AICc. They are refitted in every window, so the choice can change."))
                 st.dataframe(configs, use_container_width=True, hide_index=True)
                 st.markdown(
-                    "- **ARIMA(p,d,q)(P,D,Q)[m]**: p = past values used, d = differences taken to remove the trend, "
+                    t("- **ARIMA(p,d,q)(P,D,Q)[m]**: p = past values used, d = differences taken to remove the trend, "
                     "q = past errors used. The second group is the same for the seasonal part, and m is the season length.\n"
                     "- **ETS(Error, Trend, Seasonal)**: **A** additive, **M** multiplicative, **N** none, "
                     "**Ad** additive damped trend (the trend flattens out). For example, ETS(M,A,M) has a multiplicative "
                     "error, an additive trend and multiplicative seasonality.\n"
                     "- **AICc** measures fit with a penalty for complexity. Lower is better, but it is only comparable "
-                    "between models of the same family and the same data."
+                    "between models of the same family and the same data.")
                 )
 
         _render_insights(build_insights(cv, board, benchmark=bench, library_of=result['library_of'],
                                         neural_refit=result.get('refit')))
 
-        st.header("📈 Best models vs actual")
+        st.header(t("📈 Best models vs actual"))
         max_k = min(3, len(board))
-        k = st.slider("How many top models to plot", 1, max_k, max_k, key='cmp_k') if max_k > 1 else 1
+        k = st.slider(t("How many top models to plot"), 1, max_k, max_k, key='cmp_k') if max_k > 1 else 1
         cutoffs = sorted(cv['cutoff'].unique())
-        cutoff = st.selectbox("Back-test window (cutoff date)", cutoffs, index=len(cutoffs) - 1,
+        cutoff = st.selectbox(t("Back-test window (cutoff date)"), cutoffs, index=len(cutoffs) - 1,
                               format_func=lambda c: str(pd.Timestamp(c).date()), key='cmp_cutoff')
         st.plotly_chart(plot_top_models(history, cv, board, k, pd.Timestamp(cutoff), '1'),
                         use_container_width=True)
 
-        with st.expander("MAE per window"):
+        with st.expander(t("MAE per window")):
             wm = window_metrics(cv)
             wm['cutoff'] = pd.to_datetime(wm['cutoff']).dt.date
             st.dataframe(wm.pivot_table(index='model', columns='cutoff', values='MAE').round(4),

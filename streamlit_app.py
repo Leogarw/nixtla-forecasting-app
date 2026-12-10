@@ -4,6 +4,15 @@ Supports StatsForecast, MLForecast, and NeuralForecast modules
 """
 
 import streamlit as st
+
+try:
+    from i18n import t, language_selector
+except Exception:      # translations are optional: without them the app is simply in English
+    def t(text):
+        return text
+
+    def language_selector():
+        return None
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
@@ -23,21 +32,21 @@ try:
     STATSFORECAST_AVAILABLE = True
 except ImportError as e:
     STATSFORECAST_AVAILABLE = False
-    st.error(f"StatsForecast module not available: {e}")
+    st.error(t('StatsForecast module not available: {0}').format(e))
 
 try:
     from df_mlforecast import MLForecastForecaster
     MLFORECAST_AVAILABLE = True
 except ImportError as e:
     MLFORECAST_AVAILABLE = False
-    st.error(f"MLForecast module not available: {e}")
+    st.error(t('MLForecast module not available: {0}').format(e))
 
 try:
     from df_neuralforecast import NeuralForecastForecaster
     NEURALFORECAST_AVAILABLE = True
 except ImportError as e:
     NEURALFORECAST_AVAILABLE = False
-    st.error(f"NeuralForecast module not available: {e}")
+    st.error(t('NeuralForecast module not available: {0}').format(e))
 
 # Data loading and validation (friendly errors instead of crashes)
 from data_loading import (
@@ -50,7 +59,14 @@ try:
     COMPARE_AVAILABLE = True
 except ImportError as e:
     COMPARE_AVAILABLE = False
-    st.warning(f"Compare mode not available: {e}")
+    st.warning(t('Compare mode not available: {0}').format(e))
+
+# Decorative sidebar illustration (optional: the app works without it)
+try:
+    from branding import render_sidebar_art
+except ImportError:
+    def render_sidebar_art():
+        return None
 
 # Import sample data
 try:
@@ -58,7 +74,7 @@ try:
     SAMPLE_DATA_AVAILABLE = True
 except ImportError:
     SAMPLE_DATA_AVAILABLE = False
-    st.warning("Sample data module not available. Only file upload will work.")
+    st.warning(t("Sample data module not available. Only file upload will work."))
 
 
 # Page configuration
@@ -229,23 +245,23 @@ def display_metrics(metrics: Dict[str, float]):
 
     with col1:
         st.metric(
-            label="MAE (Mean Absolute Error)",
+            label=t("MAE (Mean Absolute Error)"),
             value=f"{metrics['mae']:.4f}",
-            help="Average absolute difference between predicted and actual values"
+            help=t("Average absolute difference between predicted and actual values")
         )
 
     with col2:
         st.metric(
-            label="RMSE (Root Mean Squared Error)",
+            label=t("RMSE (Root Mean Squared Error)"),
             value=f"{metrics['rmse']:.4f}",
-            help="Square root of average squared differences (penalizes larger errors)"
+            help=t("Square root of average squared differences (penalizes larger errors)")
         )
 
     with col3:
         st.metric(
-            label="MAPE (Mean Absolute % Error)",
+            label=t("MAPE (Mean Absolute % Error)"),
             value=f"{metrics['mape']:.2f}%",
-            help="Average percentage error (scale-independent metric)"
+            help=t("Average percentage error (scale-independent metric)")
         )
 
 
@@ -307,7 +323,7 @@ def run_forecast(
         # Create forecaster based on module type
         if module_type == "StatsForecast":
             if not STATSFORECAST_AVAILABLE:
-                st.error("StatsForecast module is not available")
+                st.error(t("StatsForecast module is not available"))
                 return None
 
             forecaster = StatsforecastForecaster(
@@ -319,7 +335,7 @@ def run_forecast(
 
         elif module_type == "MLForecast":
             if not MLFORECAST_AVAILABLE:
-                st.error("MLForecast module is not available")
+                st.error(t("MLForecast module is not available"))
                 return None
 
             forecaster = MLForecastForecaster(
@@ -331,7 +347,7 @@ def run_forecast(
 
         elif module_type == "NeuralForecast":
             if not NEURALFORECAST_AVAILABLE:
-                st.error("NeuralForecast module is not available")
+                st.error(t("NeuralForecast module is not available"))
                 return None
 
             forecaster = NeuralForecastForecaster(
@@ -343,14 +359,14 @@ def run_forecast(
             )
 
         else:
-            st.error(f"Unknown module type: {module_type}")
+            st.error(t('Unknown module type: {0}').format(module_type))
             return None
 
         # Run forecast based on strategy
         # Note: Data is already in standard format with columns 'ds' and 'y'
         if strategy == "One-step forecast":
             if test_df is None:
-                st.error("Test data is required for one-step forecasting")
+                st.error(t("Test data is required for one-step forecasting"))
                 return None
             results = forecaster.one_step_forecast(
                 train_df,
@@ -384,9 +400,9 @@ def run_forecast(
         elif strategy == "Multi-output direct":
             # Check if multi-output is supported
             if module_type == "StatsForecast":
-                st.error("❌ Multi-output forecasting is not supported for StatsForecast models. "
+                st.error(t("❌ Multi-output forecasting is not supported for StatsForecast models. "
                         "Statistical models (ARIMA/ETS) can only do recursive forecasting. "
-                        "Please select 'Multi-step recursive' or use ML/Neural models.")
+                        "Please select 'Multi-step recursive' or use ML/Neural models."))
                 return None
 
             results = forecaster.multi_output_forecast(
@@ -399,7 +415,7 @@ def run_forecast(
             )
 
         else:
-            st.error(f"Unknown strategy: {strategy}")
+            st.error(t('Unknown strategy: {0}').format(strategy))
             return None
 
         # Fix actual values alignment for multi-step and multi-output strategies
@@ -409,10 +425,10 @@ def run_forecast(
         return results
 
     except NotImplementedError as e:
-        st.error(f"❌ {str(e)}")
+        st.error(t('❌ {0}').format(str(e)))
         return None
     except Exception as e:
-        st.error(f"Error during forecasting: {e}")
+        st.error(t('Error during forecasting: {0}').format(e))
         st.exception(e)
         return None
 
@@ -422,26 +438,28 @@ def main():
     initialize_session_state()
 
     # Header
-    st.title("📈 Time Series Forecasting App")
-    st.markdown("*Numbers are silent. Analysis gives them a voice.*")
+    st.title(t("📈 Time Series Forecasting App"))
+    st.markdown(t("*Numbers are silent. Analysis gives them a voice.*"))
     st.divider()
-    st.markdown("""
+    st.markdown(t("""
     This app supports three forecasting paradigms using Nixtla's ecosystem:
     - **StatsForecast**: Statistical models (ARIMA, ETS, etc.)
     - **MLForecast**: Machine learning models (XGBoost, LightGBM, etc.)
     - **NeuralForecast**: Deep learning models (LSTM, NBEATS, etc.)
-    """)
+    """))
 
     # Sidebar
     render_signature()
-    st.sidebar.header("⚙️ Configuration")
+    language_selector()
+    st.sidebar.header(t("⚙️ Configuration"))
 
     # Data Source Selection
-    st.sidebar.subheader("1. Data Source")
+    st.sidebar.subheader(t("1. Data Source"))
     data_source = st.sidebar.radio(
-        "Choose data source:",
+        t("Choose data source:"),
         ["Upload CSV", "Sample Dataset"],
-        help="Upload your own CSV file or use a pre-loaded example dataset"
+        key='src_choice',
+        help=t("Upload your own CSV file or use a pre-loaded example dataset")
     )
 
     data = None
@@ -449,32 +467,32 @@ def main():
 
     if data_source == "Upload CSV":
         uploaded_file = st.sidebar.file_uploader(
-            "Upload CSV file",
-            type=['csv'],
-            help="CSV file with datetime and numeric columns"
+            t("Upload CSV file"),
+            type=['csv'], key='csv_upload',
+            help=t("CSV file with datetime and numeric columns")
         )
 
         if uploaded_file is None:
             clear_loaded_data()
-            st.sidebar.info("Upload a CSV with one date column and one numeric column.")
+            st.sidebar.info(t("Upload a CSV with one date column and one numeric column."))
         else:
             data = load_uploaded_file(uploaded_file)
 
             if data is None:
                 clear_loaded_data()
             else:
-                st.sidebar.success(f"✅ Loaded {len(data)} rows")
+                st.sidebar.success(t('✅ Loaded {0} rows').format(len(data)))
 
                 # Column selection (the app suggests the most likely columns)
                 columns = data.columns.tolist()
                 suggested_date, suggested_value = suggest_columns(data)
                 date_col = st.sidebar.selectbox(
-                    "Select date column:",
+                    t("Select date column:"),
                     options=columns,
                     index=columns.index(suggested_date)
                 )
                 value_col = st.sidebar.selectbox(
-                    "Select value column:",
+                    t("Select value column:"),
                     options=columns,
                     index=columns.index(suggested_value)
                 )
@@ -491,19 +509,19 @@ def main():
     else:  # Sample Dataset
         if SAMPLE_DATA_AVAILABLE:
             dataset_name = st.sidebar.selectbox(
-                "Select dataset:",
+                t("Select dataset:"),
                 options=list(DATASETS.keys()),
-                help="Pre-loaded example datasets"
+                help=t("Pre-loaded example datasets")
             )
 
             if dataset_name:
                 data, metadata = get_sample_data(dataset_name)
-                st.sidebar.success(f"✅ Loaded {len(data)} rows")
-                st.sidebar.info(f"📝 {metadata['description']}")
+                st.sidebar.success(t('✅ Loaded {0} rows').format(len(data)))
+                st.sidebar.info(t('📝 {0}').format(metadata['description']))
                 st.session_state.current_data = data
                 st.session_state.data_loaded = True
         else:
-            st.sidebar.error("Sample data module not available")
+            st.sidebar.error(t("Sample data module not available"))
 
     # Only show configuration if data is loaded
     if st.session_state.data_loaded and st.session_state.current_data is not None:
@@ -514,17 +532,17 @@ def main():
         if COMPARE_AVAILABLE:
             mode_options.append("Compare models (back-test)")
         app_mode = st.sidebar.radio(
-            "Mode:",
-            mode_options,
-            help="Single model = one model, one train/test split. "
-                 "Compare models = several models, rolling back-test and leaderboard."
+            t("Mode:"),
+            mode_options, key='app_mode_choice',
+            help=t("Single model = one model, one train/test split. "
+                 "Compare models = several models, rolling back-test and leaderboard.")
         )
         if app_mode == "Compare models (back-test)":
             render_compare_tab(data, FREQUENCY_OPTIONS, metadata)
             return
 
         # Module Selection
-        st.sidebar.subheader("2. Forecasting Module")
+        st.sidebar.subheader(t("2. Forecasting Module"))
         available_modules = []
         if STATSFORECAST_AVAILABLE:
             available_modules.append("StatsForecast")
@@ -534,51 +552,51 @@ def main():
             available_modules.append("NeuralForecast")
 
         if not available_modules:
-            st.error("No forecasting modules available. Please install required packages.")
+            st.error(t("No forecasting modules available. Please install required packages."))
             return
 
         module_type = st.sidebar.radio(
-            "Select module:",
+            t("Select module:"),
             options=available_modules,
-            help="StatsForecast=Statistical, MLForecast=ML, NeuralForecast=DL"
+            help=t("StatsForecast=Statistical, MLForecast=ML, NeuralForecast=DL")
         )
 
         # Model Selection
-        st.sidebar.subheader("3. Model Selection")
+        st.sidebar.subheader(t("3. Model Selection"))
         if module_type == "StatsForecast":
-            model_type = st.sidebar.selectbox("Select model:", STATSFORECAST_MODELS)
+            model_type = st.sidebar.selectbox(t("Select model:"), STATSFORECAST_MODELS)
         elif module_type == "MLForecast":
-            model_type = st.sidebar.selectbox("Select model:", MLFORECAST_MODELS)
+            model_type = st.sidebar.selectbox(t("Select model:"), MLFORECAST_MODELS)
         else:  # NeuralForecast
-            model_type = st.sidebar.selectbox("Select model:", NEURALFORECAST_MODELS)
+            model_type = st.sidebar.selectbox(t("Select model:"), NEURALFORECAST_MODELS)
 
         # Strategy Selection
-        st.sidebar.subheader("4. Forecasting Strategy")
+        st.sidebar.subheader(t("4. Forecasting Strategy"))
         strategy = st.sidebar.radio(
-            "Select strategy:",
+            t("Select strategy:"),
             [
                 "One-step forecast",
                 "Multi-step recursive",
                 "Multi-output direct"
             ],
-            help="One-step=iterative (slowest, most accurate), Recursive=default, Direct=all at once"
+            help=t("One-step=iterative (slowest, most accurate), Recursive=default, Direct=all at once")
         )
 
         # Show warning for StatsForecast + Multi-output
         if module_type == "StatsForecast" and strategy == "Multi-output direct":
-            st.sidebar.warning("⚠️ Multi-output is NOT supported for StatsForecast models")
+            st.sidebar.warning(t("⚠️ Multi-output is NOT supported for StatsForecast models"))
 
         # Parameters
-        st.sidebar.subheader("5. Parameters")
+        st.sidebar.subheader(t("5. Parameters"))
 
         # Train/Test Split
         test_size = st.sidebar.slider(
-            "Test set size (%)",
+            t("Test set size (%)"),
             min_value=5,
             max_value=50,
             value=20,
             step=5,
-            help="Percentage of data to use for testing"
+            help=t("Percentage of data to use for testing")
         )
 
         test_size_n = max(1, int(len(data) * test_size / 100))  # at least one test row
@@ -591,7 +609,7 @@ def main():
             st.error(str(e))
             return
 
-        st.sidebar.info(f"Train: {len(train_df)} | Test: {len(test_df)}")
+        st.sidebar.info(t('Train: {0} | Test: {1}').format(len(train_df), len(test_df)))
 
         # Frequency
         if metadata and 'freq' in metadata:
@@ -607,10 +625,10 @@ def main():
             freq_index = 3  # Default to Monthly Start
 
         freq_label = st.sidebar.selectbox(
-            "Frequency:",
+            t("Frequency:"),
             options=list(FREQUENCY_OPTIONS.keys()),
             index=freq_index,
-            help="Time series frequency"
+            help=t("Time series frequency")
         )
         freq = FREQUENCY_OPTIONS[freq_label]
 
@@ -621,11 +639,11 @@ def main():
             default_season = 12
 
         season_length = st.sidebar.number_input(
-            "Season length:",
+            t("Season length:"),
             min_value=1,
             max_value=365,
             value=default_season,
-            help="Number of periods in a season (e.g., 12 for monthly data with yearly seasonality)"
+            help=t("Number of periods in a season (e.g., 12 for monthly data with yearly seasonality)")
         )
 
         # Forecast horizon
@@ -636,22 +654,22 @@ def main():
         default_horizon = max(1, min(int(default_horizon), len(test_df)))  # never above the test size
 
         horizon = st.sidebar.number_input(
-            "Forecast horizon (h):",
+            t("Forecast horizon (h):"),
             min_value=1,
             max_value=len(test_df),
             value=default_horizon,
-            help="Number of periods to forecast ahead"
+            help=t("Number of periods to forecast ahead")
         )
 
         # Module-specific parameters
         model_params = {}
 
         if module_type == "MLForecast":
-            with st.sidebar.expander("ML-Specific Parameters"):
+            with st.sidebar.expander(t("ML-Specific Parameters")):
                 lags_input = st.text_input(
-                    "Lags (comma-separated):",
+                    t("Lags (comma-separated):"),
                     value="1,12",
-                    help="Lag features to use (e.g., 1,12 for lag-1 and lag-12)"
+                    help=t("Lag features to use (e.g., 1,12 for lag-1 and lag-12)")
                 )
                 try:
                     lags = [int(x.strip()) for x in lags_input.split(',')]
@@ -659,29 +677,29 @@ def main():
                     lags = [1, 12]
 
         elif module_type == "NeuralForecast":
-            with st.sidebar.expander("Neural-Specific Parameters"):
+            with st.sidebar.expander(t("Neural-Specific Parameters")):
                 input_size = st.number_input(
-                    "Input size (lookback window):",
+                    t("Input size (lookback window):"),
                     min_value=1,
                     max_value=min(100, len(train_df)),
                     value=min(12, len(train_df) // 2),
-                    help="Number of past observations to use"
+                    help=t("Number of past observations to use")
                 )
 
                 hidden_size = st.number_input(
-                    "Hidden size:",
+                    t("Hidden size:"),
                     min_value=4,
                     max_value=128,
                     value=16,
-                    help="Size of hidden layers"
+                    help=t("Size of hidden layers")
                 )
 
                 max_steps = st.number_input(
-                    "Max training steps:",
+                    t("Max training steps:"),
                     min_value=10,
                     max_value=1000,
                     value=100,
-                    help="Number of training epochs"
+                    help=t("Number of training epochs")
                 )
 
                 model_params = {
@@ -704,44 +722,44 @@ def main():
             params['input_size'] = input_size
 
         # Main area - Data Preview
-        st.header("📊 Data Overview")
+        st.header(t("📊 Data Overview"))
 
         col1, col2 = st.columns(2)
 
         with col1:
-            st.subheader("Data Summary")
-            st.write(f"**Total observations:** {len(data)}")
-            st.write(f"**Date range:** {data['ds'].min().date()} to {data['ds'].max().date()}")
-            st.write(f"**Value range:** {data['y'].min():.2f} to {data['y'].max():.2f}")
-            st.write(f"**Mean:** {data['y'].mean():.2f}")
-            st.write(f"**Std Dev:** {data['y'].std():.2f}")
+            st.subheader(t("Data Summary"))
+            st.write(t('**Total observations:** {0}').format(len(data)))
+            st.write(t('**Date range:** {0} to {1}').format(data['ds'].min().date(), data['ds'].max().date()))
+            st.write(t('**Value range:** {0:.2f} to {1:.2f}').format(data['y'].min(), data['y'].max()))
+            st.write(t('**Mean:** {0:.2f}').format(data['y'].mean()))
+            st.write(t('**Std Dev:** {0:.2f}').format(data['y'].std()))
 
         with col2:
-            st.subheader("Train/Test Split")
-            st.write(f"**Training set:** {len(train_df)} observations")
-            st.write(f"**Test set:** {len(test_df)} observations")
-            st.write(f"**Split ratio:** {100-test_size}/{test_size}")
+            st.subheader(t("Train/Test Split"))
+            st.write(t('**Training set:** {0} observations').format(len(train_df)))
+            st.write(t('**Test set:** {0} observations').format(len(test_df)))
+            st.write(t('**Split ratio:** {0}/{1}').format(100-test_size, test_size))
 
         # Plot time series
-        st.subheader("Time Series Plot")
+        st.subheader(t("Time Series Plot"))
         fig = plot_time_series(data)
         st.plotly_chart(fig, use_container_width=True)
 
         # Show data table
-        with st.expander("View Data Table"):
+        with st.expander(t("View Data Table")):
             col_left, col_right = st.columns(2)
             with col_left:
-                st.write("**First 10 rows:**")
+                st.write(t("**First 10 rows:**"))
                 st.dataframe(data.head(10))
             with col_right:
-                st.write("**Last 10 rows:**")
+                st.write(t("**Last 10 rows:**"))
                 st.dataframe(data.tail(10))
 
         # Run Forecast Button
-        st.header("🚀 Run Forecast")
+        st.header(t("🚀 Run Forecast"))
 
-        if st.button("Run Forecast", type="primary", use_container_width=True):
-            with st.spinner(f"Running {strategy} with {module_type} - {model_type}..."):
+        if st.button(t("Run Forecast"), type="primary", use_container_width=True):
+            with st.spinner(t('Running {0} with {1} - {2}...').format(strategy, module_type, model_type)):
                 results = run_forecast(
                     module_type=module_type,
                     model_type=model_type,
@@ -753,20 +771,20 @@ def main():
 
                 if results is not None:
                     st.session_state.forecast_results = results
-                    st.success("✅ Forecast completed successfully!")
+                    st.success(t("✅ Forecast completed successfully!"))
 
         # Display Results
         if st.session_state.forecast_results is not None:
             results = st.session_state.forecast_results
 
-            st.header("📈 Forecast Results")
+            st.header(t("📈 Forecast Results"))
 
             # Metrics
-            st.subheader("Performance Metrics")
+            st.subheader(t("Performance Metrics"))
             display_metrics(results['metrics'])
 
             # Forecast Plot
-            st.subheader("Forecast vs Actual")
+            st.subheader(t("Forecast vs Actual"))
             fig_forecast = plot_forecast_results(
                 results,
                 title=f"{module_type} - {model_type} ({strategy})"
@@ -774,22 +792,22 @@ def main():
             st.plotly_chart(fig_forecast, use_container_width=True)
 
             # Results table
-            with st.expander("View Forecast Table"):
+            with st.expander(t("View Forecast Table")):
                 st.dataframe(results['forecasts'])
 
             # Debug view - show alignment verification
-            with st.expander("🔍 Debug: Verify Data Alignment"):
-                st.write("**First 5 rows of Test Set:**")
+            with st.expander(t("🔍 Debug: Verify Data Alignment")):
+                st.write(t("**First 5 rows of Test Set:**"))
                 st.dataframe(test_df.head(5))
-                st.write("**First 5 rows of Forecast Results:**")
+                st.write(t("**First 5 rows of Forecast Results:**"))
                 st.dataframe(results['forecasts'].head(5))
-                st.write("**Note:** The 'y' values from Test Set should match 'y_true' values in Forecast Results")
+                st.write(t("**Note:** The 'y' values from Test Set should match 'y_true' values in Forecast Results"))
 
             # Download results
-            st.subheader("💾 Download Results")
+            st.subheader(t("💾 Download Results"))
             csv = results['forecasts'].to_csv(index=False)
             st.download_button(
-                label="Download Forecast CSV",
+                label=t("Download Forecast CSV"),
                 data=csv,
                 file_name=f"forecast_{module_type}_{model_type}_{strategy.replace(' ', '_')}.csv",
                 mime="text/csv",
@@ -798,9 +816,9 @@ def main():
 
     else:
         # Show instructions if no data loaded
-        st.info("👈 Please load data from the sidebar to get started")
+        st.info(t("👈 Please load data from the sidebar to get started"))
 
-        st.markdown("""
+        st.markdown(t("""
         ### Getting Started
 
         1. **Choose a data source:**
@@ -831,8 +849,9 @@ def main():
         | StatsForecast | ✅ | ✅ | ❌ |
         | MLForecast | ✅ | ✅ | ✅ |
         | NeuralForecast | ✅ | ✅ | ✅ |
-        """)
+        """))
 
 
 if __name__ == "__main__":
     main()
+    render_sidebar_art()
