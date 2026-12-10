@@ -699,6 +699,7 @@ def cross_validate_ml(
     lags: Optional[List[int]] = None,
     model_params: Optional[Dict[str, dict]] = None,
     rolling_windows: Optional[List[int]] = None,
+    target_diffs: Optional[List[int]] = None,
 ) -> pd.DataFrame:
     """
     Rolling-origin back-test of several MLForecast models in ONE call.
@@ -719,6 +720,12 @@ def cross_validate_ml(
         Moving-average features, e.g. [3, 12] adds the mean of the previous
         3 and the previous 12 values. They are computed on lag 1, so a row
         never sees its own value (no leakage).
+    target_diffs : list of int, optional
+        Differences applied to the target before training, e.g. [1] (first
+        difference) or [12] (seasonal difference). Tree models cannot predict
+        values outside the range they saw in training, so differencing helps a
+        lot when the series has a trend. Forecasts are transformed back
+        automatically.
 
     Returns
     -------
@@ -741,7 +748,13 @@ def cross_validate_ml(
         from mlforecast.lag_transforms import RollingMean
         lag_transforms = {1: [RollingMean(window_size=w) for w in rolling_windows]}
 
-    mlf = MLForecast(models=models, freq=freq, lags=lags, lag_transforms=lag_transforms)
+    target_transforms = None
+    if target_diffs:
+        from mlforecast.target_transforms import Differences
+        target_transforms = [Differences(list(target_diffs))]
+
+    mlf = MLForecast(models=models, freq=freq, lags=lags, lag_transforms=lag_transforms,
+                     target_transforms=target_transforms)
     cv = mlf.cross_validation(df=df, h=h, n_windows=n_windows, step_size=step_size)
     if 'unique_id' not in cv.columns:
         cv = cv.reset_index()
