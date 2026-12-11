@@ -61,6 +61,12 @@ except ImportError as e:
     COMPARE_AVAILABLE = False
     st.warning(t('Compare mode not available: {0}').format(e))
 
+# Data Explorer (also shown in Single model mode)
+try:
+    from explorer_tab import render_explorer
+except ImportError:
+    render_explorer = None
+
 # Decorative sidebar illustration (optional: the app works without it)
 try:
     from branding import render_sidebar_art
@@ -664,6 +670,26 @@ def main():
         # Module-specific parameters
         model_params = {}
 
+        if module_type == "StatsForecast" and model_type == "arima":
+            with st.sidebar.expander(t("ARIMA order"), expanded=True):
+                st.caption(t("ARIMA(p,d,q)(P,D,Q)[m]: p = past values, d = differences, q = past errors. "
+                             "The second group is the seasonal part, with m = the season length. "
+                             "Tip: the ACF/PACF in the Data Explorer can suggest p and q."))
+                oc1, oc2, oc3 = st.columns(3)
+                p_ord = int(oc1.number_input("p", 0, 5, 1, key='arima_p'))
+                d_ord = int(oc2.number_input("d", 0, 2, 1, key='arima_d'))
+                q_ord = int(oc3.number_input("q", 0, 5, 1, key='arima_q'))
+                sc1, sc2, sc3 = st.columns(3)
+                P_ord = int(sc1.number_input("P", 0, 2, 0, key='arima_P'))
+                D_ord = int(sc2.number_input("D", 0, 1, 0, key='arima_D'))
+                Q_ord = int(sc3.number_input("Q", 0, 2, 0, key='arima_Q'))
+                if (P_ord or D_ord or Q_ord) and season_length < 2:
+                    st.warning(t("The seasonal part needs a season length of 2 or more."))
+                model_params = {
+                    'order': (p_ord, d_ord, q_ord),
+                    'seasonal_order': (P_ord, D_ord, Q_ord),
+                }
+
         if module_type == "MLForecast":
             with st.sidebar.expander(t("ML-Specific Parameters")):
                 lags_input = st.text_input(
@@ -754,6 +780,14 @@ def main():
             with col_right:
                 st.write(t("**Last 10 rows:**"))
                 st.dataframe(data.tail(10))
+
+        # Data Explorer (same as in Compare mode)
+        if render_explorer is not None:
+            with st.expander(t("🔎 Data Explorer (trend, seasonality, ACF/PACF, stationarity)")):
+                try:
+                    render_explorer(data, int(season_length))
+                except Exception as e:
+                    st.warning(t("The Data Explorer could not be drawn: {0}").format(e))
 
         # Run Forecast Button
         st.header(t("🚀 Run Forecast"))
