@@ -129,7 +129,6 @@ model_info.py         Settings chosen by AutoARIMA and AutoETS in each window
 insights.py           Rule-based written summary of the back-test results
 i18n.py               English / Spanish switch for the interface
 translations_es.py    Spanish texts of the interface
-branding.py           Sidebar illustration
 data_loading.py       Safe CSV reading, column suggestions, cleaning and size checks
 config_io.py          Saves, loads and validates the JSON configuration
 sample_data.py        Example datasets (AirPassengers and others)
