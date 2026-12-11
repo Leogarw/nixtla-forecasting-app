@@ -169,10 +169,20 @@ def interpret_decomposition(components: pd.DataFrame, period: int, used_log: boo
              f"with a season of {period} periods.**"]
 
     if trend_s >= 0.6:
-        direction = 'upward' if components['trend'].iloc[-1] > components['trend'].iloc[0] else 'downward'
-        lines.append(f"The series has a clear {direction} trend, so models that can follow a trend "
-                     "(ARIMA with differencing, ETS with trend, or tree models given lag features) matter more "
-                     "than a plain average.")
+        trend = components['trend'].dropna().to_numpy()
+        steps = np.diff(trend)
+        share_up = float((steps > 0).mean()) if len(steps) else 0.5
+        if share_up >= 0.8:
+            shape = "rises steadily"
+        elif share_up <= 0.2:
+            shape = "falls steadily"
+        else:
+            shape = (f"goes up and down over the years (it starts around {trend[0]:.2f} and ends around "
+                     f"{trend[-1]:.2f}, but it is not a straight line)")
+        lines.append(f"The trend component is strong and {shape}. A high trend strength means the series moves "
+                     "slowly and persistently instead of jumping around, not necessarily that it keeps rising. "
+                     "Models that can follow a changing level (ARIMA with differencing, ETS with trend, or tree "
+                     "models given lag features) matter more than a plain average.")
     elif trend_s < 0.3:
         lines.append("There is little trend: the series moves around a fairly stable level.")
 
