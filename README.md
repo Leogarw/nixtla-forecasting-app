@@ -23,7 +23,7 @@ The app has two modes, chosen in the sidebar.
  
 Compare mode has three tabs: **Data Explorer**, **Back-test & results** and **Forecast**.
  
-**Single model** is the course template: one model, one train/test split, and three forecasting strategies (one-step, multi-step recursive, multi-output direct). It also has the **Data Explorer** (in an expander) and lets you choose the **ARIMA order** (p,d,q)(P,D,Q) by hand when the `arima` model is selected.
+**Single model** is the course template: one model, one train/test split, and three forecasting strategies (one-step, multi-step recursive, multi-output direct). It also has the **Data Explorer** (in an expander) and lets you choose the **ARIMA order** (p,d,q)(P,D,Q) by hand when the `arima` model is selected. At the bottom, **Forecast the future** trains the chosen model on all the data and predicts the next periods with a prediction interval (80%, 90% or 95%), as in the Forecast tab of Compare mode.
  
 ## Compare mode in detail
  
@@ -62,6 +62,16 @@ The leaderboard also shows:
 The best model is highlighted (green row and a trophy) in the leaderboard.
  
 MAPE skips points where the actual value is 0. sMAPE counts 0 versus 0 as a perfect forecast.
+ 
+**Forecast strategy per library.** The back-test does not use the same strategy in every library, because it depends on the model:
+ 
+| Library | Strategy in Compare mode |
+|---|---|
+| StatsForecast | Fitted once per window, forecasts all `h` steps. ARIMA and ETS are **recursive** by nature. |
+| MLForecast | **Recursive** (default) or **Direct**, chosen in *ML parameters → Forecast strategy*. Recursive feeds each prediction back as a lag for the next step, so errors can accumulate. Direct trains one model for each step of the horizon (`max_horizon`), which avoids that accumulation but trains `h` models per window and is slower. |
+| NeuralForecast | **Multi-output direct**: the network predicts the whole horizon at once. |
+ 
+One-step-ahead forecasting (refitting at every step) is available in **Single model** mode, together with the other two strategies, but not in Compare mode because it would make a multi-model back-test very slow.
  
 **Machine learning options.** Besides the **lags** (for example `1,12` means exactly lag 1 and lag 12, not every lag from 1 to 12), the app can add **moving averages** as features and can **remove the trend before training** (first or seasonal difference). Tree models (LightGBM, Random Forest, XGBoost) cannot predict values outside the range they saw while training, so on a trending series their forecast goes flat. Training on differences fixes this, and the forecasts are converted back automatically. The option is off by default.
  
