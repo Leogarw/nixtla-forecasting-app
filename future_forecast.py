@@ -54,6 +54,8 @@ def forecast_future(
     input_size: int,
     max_steps: int,
     level: int = 95,
+    ml_direct: bool = False,
+    stats_params: Optional[Dict[str, dict]] = None,
 ) -> Dict[str, Any]:
     """
     Fit every selected model on all the data and forecast the next `h` periods.
@@ -84,7 +86,8 @@ def forecast_future(
         try:
             from statsforecast import StatsForecast
             from df_statsforecast import StatsforecastForecaster, STATS_LABELS
-            models = [StatsforecastForecaster(model_type=m, freq=freq, season_length=season_length)
+            models = [StatsforecastForecaster(model_type=m, freq=freq, season_length=season_length,
+                                            **(stats_params or {}).get(m, {}))
                       ._create_model(alias=STATS_LABELS[m]) for m in stats_sel]
             sf = StatsForecast(models=models, freq=freq, n_jobs=1)
             fc = _tidy(sf.forecast(df=df, h=h, level=[level]))
@@ -117,13 +120,14 @@ def forecast_future(
                 target_transforms = [Differences(list(target_diffs))]
             mlf = MLForecast(models=models, freq=freq, lags=lags, lag_transforms=lag_transforms,
                              target_transforms=target_transforms)
+            direct_kw = {'max_horizon': h} if ml_direct else {}
             fc, with_bands, last_error = None, False, ''
             try:
                 from mlforecast.utils import PredictionIntervals
                 # conformal intervals need `n_windows` extra windows of `h` rows; try 2 and then 1
                 for n_windows in (CONFORMAL_WINDOWS, 1):
                     try:
-                        mlf.fit(df, prediction_intervals=PredictionIntervals(n_windows=n_windows, h=h))
+                        mlf.fit(df, prediction_intervals=PredictionIntervals(n_windows=n_windows, h=h), **direct_kw)
                         fc = _tidy(mlf.predict(h, level=[level]))
                         with_bands = True
                         break
@@ -138,7 +142,7 @@ def forecast_future(
                     f"{CONFORMAL_WINDOWS} x {h} extra rows after the lags and differences), so try fewer periods "
                     "to forecast, or (2) a Frequency in the sidebar that does not match the dates of the data. "
                     f"Library message: {last_error[:140]}")
-                mlf.fit(df)
+                mlf.fit(df, **direct_kw)
                 fc = _tidy(mlf.predict(h))
             for m in ml_sel:
                 name = ML_LABELS[m]

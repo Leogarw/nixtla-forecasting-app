@@ -700,13 +700,17 @@ def cross_validate_ml(
     model_params: Optional[Dict[str, dict]] = None,
     rolling_windows: Optional[List[int]] = None,
     target_diffs: Optional[List[int]] = None,
+    direct: bool = False,
 ) -> pd.DataFrame:
     """
     Rolling-origin back-test of several MLForecast models in ONE call.
 
     MLForecast builds the lag features itself and, in every window, refits
-    each model on the data before the cutoff and forecasts `h` steps
-    recursively.
+    each model on the data before the cutoff and forecasts `h` steps.
+    By default the forecast is recursive (each prediction becomes the lag of
+    the next one). With `direct=True` one model is trained per step of the
+    horizon (`max_horizon`), so errors do not accumulate, at the cost of
+    training `h` models per window.
 
     Parameters
     ----------
@@ -755,7 +759,8 @@ def cross_validate_ml(
 
     mlf = MLForecast(models=models, freq=freq, lags=lags, lag_transforms=lag_transforms,
                      target_transforms=target_transforms)
-    cv = mlf.cross_validation(df=df, h=h, n_windows=n_windows, step_size=step_size)
+    extra = {'max_horizon': h} if direct else {}
+    cv = mlf.cross_validation(df=df, h=h, n_windows=n_windows, step_size=step_size, **extra)
     if 'unique_id' not in cv.columns:
         cv = cv.reset_index()
     return cv

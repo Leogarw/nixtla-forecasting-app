@@ -73,6 +73,10 @@ def render_forecast(
     max_steps: int,
     default_h: int,
     best_model: Optional[str] = None,
+    ml_direct: bool = False,
+    key_prefix: str = 'fc',
+    stats_params: Optional[Dict[str, dict]] = None,
+    signature: Optional[Any] = None,
 ) -> None:
     """
     Draw the Forecast tab.
@@ -96,24 +100,28 @@ def render_forecast(
 
     col_h, col_l = st.columns(2)
     with col_h:
-        h = int(st.number_input(t("Periods to forecast"), 1, 500, int(default_h), key='fc_h'))
+        h = int(st.number_input(t("Periods to forecast"), 1, 500, int(default_h), key=f'{key_prefix}_h'))
     with col_l:
-        level = int(st.selectbox(t("Prediction interval"), LEVELS, index=LEVELS.index(95), key='fc_level',
+        level = int(st.selectbox(t("Prediction interval"), LEVELS, index=LEVELS.index(95), key=f'{key_prefix}_level',
                                  format_func=lambda v: f"{v}%",
                                  help=t("The range where the real value should fall with this probability. "
                                       "A higher level gives a wider band.")))
     if neural_sel:
         st.caption(t("The neural network is trained once on all the data, so this can take a few minutes."))
 
-    if st.button(t("Generate forecast"), type="primary", use_container_width=True, key='fc_run'):
+    if st.button(t("Generate forecast"), type="primary", use_container_width=True, key=f'{key_prefix}_run'):
         df = history[['ds', 'y']].copy()
         df.insert(0, 'unique_id', '1')
         with st.spinner(t("Training the models on all the data...")):
             result = forecast_future(df, h, freq, season_length, stats_sel, ml_sel, neural_sel, lags,
-                                     rolling_windows, target_diffs, input_size, max_steps, level)
-        st.session_state['fc_result'] = {'result': result, 'level': level, 'h': h}
+                                     rolling_windows, target_diffs, input_size, max_steps, level,
+                                     ml_direct=ml_direct, stats_params=stats_params)
+        st.session_state[f'{key_prefix}_result'] = {'result': result, 'level': level, 'h': h, 'sig': signature}
 
-    saved = st.session_state.get('fc_result')
+    saved = st.session_state.get(f'{key_prefix}_result')
+    if saved and saved.get('sig') != signature:       # the model or the data changed since this forecast
+        st.session_state.pop(f'{key_prefix}_result', None)
+        saved = None
     if not saved:
         return
     result, level = saved['result'], saved['level']
@@ -125,13 +133,13 @@ def render_forecast(
         return
 
     models = list(fc.columns[1:])
-    shown = st.multiselect(t("Models to show"), models, default=models, key='fc_shown')
+    shown = st.multiselect(t("Models to show"), models, default=models, key=f'{key_prefix}_shown')
     with_band = [m for m in models if m in result['bands']]
     band_model = None
     if with_band:
         default_band = best_model if best_model in with_band else with_band[0]
         band_model = st.selectbox(t('Show the {0}% interval of').format(level), with_band,
-                                  index=with_band.index(default_band), key='fc_band')
+                                  index=with_band.index(default_band), key=f'{key_prefix}_band')
     st.plotly_chart(_plot(history, result, shown, band_model, level), use_container_width=True)
 
     with st.expander(t("How to read the interval"), expanded=False):
@@ -147,4 +155,4 @@ def render_forecast(
         table = table.merge(merged, on='ds', how='left')
     st.dataframe(table.round(3), use_container_width=True, hide_index=True)
     st.download_button(t("Download forecast CSV"), table.to_csv(index=False), "forecast.csv", "text/csv",
-                       key='fc_dl')
+                       key=f'{key_prefix}_dl')

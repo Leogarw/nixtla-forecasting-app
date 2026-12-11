@@ -67,6 +67,12 @@ try:
 except ImportError:
     render_explorer = None
 
+# Future forecast with prediction intervals (also available in Single model mode)
+try:
+    from forecast_tab import render_forecast as render_future
+except ImportError:
+    render_future = None
+
 # Decorative sidebar illustration (optional: the app works without it)
 try:
     from branding import render_sidebar_art
@@ -829,14 +835,6 @@ def main():
             with st.expander(t("View Forecast Table")):
                 st.dataframe(results['forecasts'])
 
-            # Debug view - show alignment verification
-            with st.expander(t("🔍 Debug: Verify Data Alignment")):
-                st.write(t("**First 5 rows of Test Set:**"))
-                st.dataframe(test_df.head(5))
-                st.write(t("**First 5 rows of Forecast Results:**"))
-                st.dataframe(results['forecasts'].head(5))
-                st.write(t("**Note:** The 'y' values from Test Set should match 'y_true' values in Forecast Results"))
-
             # Download results
             st.subheader(t("💾 Download Results"))
             csv = results['forecasts'].to_csv(index=False)
@@ -847,6 +845,24 @@ def main():
                 mime="text/csv",
                 use_container_width=True
             )
+
+        # Forecast the future with the model chosen above (periods that have not happened yet)
+        if render_future is not None:
+            st.divider()
+            try:
+                render_future(
+                    data[['ds', 'y']], freq, int(season_length),
+                    [model_type] if module_type == "StatsForecast" else [],
+                    [model_type] if module_type == "MLForecast" else [],
+                    [model_type] if module_type == "NeuralForecast" else [],
+                    params.get('lags', [1, 12]), [], [],
+                    int(params.get('input_size', 12)), int(model_params.get('max_steps', 100)),
+                    int(horizon), key_prefix='sfc',
+                    stats_params={model_type: model_params} if module_type == "StatsForecast" else None,
+                    signature=(module_type, model_type, str(model_params), len(data), str(freq), int(season_length)),
+                )
+            except Exception as e:
+                st.warning(t("The future forecast could not be drawn: {0}").format(e))
 
     else:
         # Show instructions if no data loaded
