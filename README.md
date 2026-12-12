@@ -81,7 +81,7 @@ One-step-ahead forecasting (refitting at every step) is available in **Single mo
  
 ### Data Explorer tab
  
-Compare mode has two tabs. **Data Explorer** shows, for the loaded series:
+The first of the three tabs of Compare mode, **Data Explorer**, shows for the loaded series:
 - the original series, and optionally its **regular differences** (0 to 3) and **seasonal differences** (0 to 2), which can be combined;
 - a **trend / seasonal / residual decomposition** (STL, additive or multiplicative), with the strength of the trend and of the seasonality. The decomposition is always of the original series. In the multiplicative version the seasonal and residual panels show factors around 1.0;
 - a **seasonal plot** with one line per cycle (for example one per year), to see whether the seasonal shape repeats;
