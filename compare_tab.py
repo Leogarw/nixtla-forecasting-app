@@ -144,6 +144,9 @@ DIFF_NONE = "None"
 DIFF_FIRST = "First difference"
 DIFF_SEASONAL = "Seasonal difference"
 DIFF_CHOICES = [DIFF_NONE, DIFF_FIRST, DIFF_SEASONAL]
+STRATEGY_RECURSIVE = "Recursive"
+STRATEGY_DIRECT = "Direct"
+STRATEGY_CHOICES = [STRATEGY_RECURSIVE, STRATEGY_DIRECT]
 
 
 def _highlight_winner(row: pd.Series) -> List[str]:
@@ -180,6 +183,7 @@ def _default_settings(data: pd.DataFrame, frequency_options: Dict[str, str],
         'cmp_lags': '1,12',
         'cmp_roll': '',
         'cmp_diff': DIFF_NONE,
+        'cmp_strategy': STRATEGY_RECURSIVE,
         'cmp_input': min(12, max(INPUT_RANGE[0], len(data) // 4)),
         'cmp_steps': 100,
         'cmp_refit': False,
@@ -203,6 +207,7 @@ def _config_rules(frequency_options: Dict[str, str]) -> Dict[str, tuple]:
         'lags': ('cmp_lags', ('int_list', 1, False)),
         'moving_averages': ('cmp_roll', ('int_list', 2, True)),
         'ml_difference': ('cmp_diff', ('choice', DIFF_CHOICES)),
+        'ml_strategy': ('cmp_strategy', ('choice', STRATEGY_CHOICES)),
         'neural_input_size': ('cmp_input', ('int', *INPUT_RANGE)),
         'neural_max_steps': ('cmp_steps', ('int', *STEPS_RANGE)),
         'neural_refit': ('cmp_refit', ('bool',)),
@@ -301,6 +306,7 @@ def render_compare_tab(
     season_length = int(sb.number_input(t("Season length"), *SEASON_RANGE, key='cmp_season'))
 
     lags, rolling_windows, target_diffs = [1, 12], [], []
+    ml_direct = False
     input_size = int(st.session_state.get('cmp_input', defaults['cmp_input']))
     max_steps = int(st.session_state.get('cmp_steps', defaults['cmp_steps']))
     refit = bool(st.session_state.get('cmp_refit', False))
@@ -323,6 +329,14 @@ def render_compare_tab(
                      "on differences fixes this, and the forecasts are converted back automatically. "
                      "'First difference' removes a trend; 'Seasonal difference' removes the trend and the "
                      "seasonal pattern (it uses the season length)."))
+            strategy_choice = st.selectbox(
+                t("Forecast strategy"), STRATEGY_CHOICES, key='cmp_strategy',
+                help=t("Recursive: one model predicts one step ahead and its own predictions are fed back as lags "
+                     "to reach the whole horizon (errors can accumulate). Direct: one separate model is trained "
+                     "for each step of the horizon (no accumulation, but it trains h models per window, so it is "
+                     "slower). StatsForecast and NeuralForecast do not have this choice: StatsForecast models are "
+                     "recursive by nature and the neural networks predict the whole horizon at once."))
+        ml_direct = (strategy_choice == STRATEGY_DIRECT)
         if diff_choice == DIFF_FIRST:
             target_diffs = [1]
         elif diff_choice == DIFF_SEASONAL:
@@ -395,7 +409,8 @@ def render_compare_tab(
             except Exception:      # the winner is only a default for the interval selector
                 best = None
         render_forecast(data[['ds', 'y']], freq, season_length, stats_sel, ml_sel, neural_sel, lags,
-                        rolling_windows, target_diffs, input_size, max_steps, h, best_model=best)
+                        rolling_windows, target_diffs, input_size, max_steps, h, best_model=best,
+                        ml_direct=ml_direct)
 
     with tab_backtest:
         # ---------------- checks ----------------
@@ -438,7 +453,8 @@ def render_compare_tab(
                     _run_library('MLForecast', cross_validate_ml, ML_LABELS, ml_sel,
                                  frames, errors, library_of, df=df, h=h, n_windows=n_windows,
                                  step_size=step_size, freq=freq, lags=lags,
-                                 rolling_windows=rolling_windows, target_diffs=target_diffs)
+                                 rolling_windows=rolling_windows, target_diffs=target_diffs,
+                                 direct=ml_direct)
                 if neural_sel and cross_validate_neural:
                     st.write(t('NeuralForecast: {0} (this one can take a few minutes)').format(', '.join(NEURAL_LABELS[m] for m in neural_sel)))
                     _run_library('NeuralForecast', cross_validate_neural, NEURAL_LABELS, neural_sel,
