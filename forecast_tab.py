@@ -77,6 +77,7 @@ def render_forecast(
     key_prefix: str = 'fc',
     stats_params: Optional[Dict[str, dict]] = None,
     signature: Optional[Any] = None,
+    date_features: Optional[List[str]] = None,
 ) -> None:
     """
     Draw the Forecast tab.
@@ -115,7 +116,8 @@ def render_forecast(
         with st.spinner(t("Training the models on all the data...")):
             result = forecast_future(df, h, freq, season_length, stats_sel, ml_sel, neural_sel, lags,
                                      rolling_windows, target_diffs, input_size, max_steps, level,
-                                     ml_direct=ml_direct, stats_params=stats_params)
+                                     ml_direct=ml_direct, stats_params=stats_params,
+                                     date_features=date_features)
         st.session_state[f'{key_prefix}_result'] = {'result': result, 'level': level, 'h': h, 'sig': signature}
 
     saved = st.session_state.get(f'{key_prefix}_result')

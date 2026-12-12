@@ -701,6 +701,7 @@ def cross_validate_ml(
     rolling_windows: Optional[List[int]] = None,
     target_diffs: Optional[List[int]] = None,
     direct: bool = False,
+    date_features: Optional[List[str]] = None,
 ) -> pd.DataFrame:
     """
     Rolling-origin back-test of several MLForecast models in ONE call.
@@ -731,6 +732,11 @@ def cross_validate_ml(
         lot when the series has a trend. Forecasts are transformed back
         automatically.
 
+    date_features : list of str, optional
+        Calendar features built from the date, e.g. ['dayofweek'] or ['month'].
+        Useful for daily and weekly data, where lags alone do not tell the
+        model which day of the week it is.
+
     Returns
     -------
     pd.DataFrame
@@ -758,7 +764,7 @@ def cross_validate_ml(
         target_transforms = [Differences(list(target_diffs))]
 
     mlf = MLForecast(models=models, freq=freq, lags=lags, lag_transforms=lag_transforms,
-                     target_transforms=target_transforms)
+                     target_transforms=target_transforms, date_features=list(date_features or []))
     extra = {'max_horizon': h} if direct else {}
     cv = mlf.cross_validation(df=df, h=h, n_windows=n_windows, step_size=step_size, **extra)
     if 'unique_id' not in cv.columns:

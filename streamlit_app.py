@@ -50,7 +50,7 @@ except ImportError as e:
 
 # Data loading and validation (friendly errors instead of crashes)
 from data_loading import (
-    DataError, check_split, prepare_series, read_csv_safely, suggest_columns
+    DataError, check_split, prepare_series, read_csv_safely, suggest_columns, infer_metadata
 )
 
 # Import the "compare models" mode (Track 2)
@@ -517,6 +517,7 @@ def main():
                 else:
                     st.session_state.current_data = data
                     st.session_state.data_loaded = True
+                    metadata = infer_metadata(data)      # frequency, season and horizon from the dates
 
     else:  # Sample Dataset
         if SAMPLE_DATA_AVAILABLE:

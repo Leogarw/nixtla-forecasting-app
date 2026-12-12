@@ -137,7 +137,7 @@ def _render_insights(ins: Dict[str, Any]) -> None:
 H_RANGE, WINDOWS_RANGE, STEP_RANGE = (1, 365), (1, 12), (1, 365)
 SEASON_RANGE, INPUT_RANGE, STEPS_RANGE = (1, 365), (2, 200), (10, 2000)
 # Settings whose default depends on the dataset (reset when the dataset changes)
-DATA_DEPENDENT_KEYS = ['cmp_h', 'cmp_step', 'cmp_freq', 'cmp_season', 'cmp_input']
+DATA_DEPENDENT_KEYS = ['cmp_h', 'cmp_step', 'cmp_freq', 'cmp_season', 'cmp_input', 'cmp_calendar']
 
 
 DIFF_NONE = "None"
@@ -147,6 +147,7 @@ DIFF_CHOICES = [DIFF_NONE, DIFF_FIRST, DIFF_SEASONAL]
 STRATEGY_RECURSIVE = "Recursive"
 STRATEGY_DIRECT = "Direct"
 STRATEGY_CHOICES = [STRATEGY_RECURSIVE, STRATEGY_DIRECT]
+CALENDAR_CHOICES = ['dayofweek', 'month', 'quarter', 'dayofyear', 'hour']
 
 
 def _highlight_winner(row: pd.Series) -> List[str]:
@@ -161,6 +162,33 @@ def _leaderboard_view(board: pd.DataFrame):
     shown['model'] = shown['model'].astype(object)
     shown.loc[0, 'model'] = '🏆 ' + str(shown.loc[0, 'model'])
     return shown.style.apply(_highlight_winner, axis=1).format(precision=3)
+
+
+def _cv_neural_seeds(seeds: int, model_types: List[str], model_params: Dict[str, Any], **kwargs: Any) -> pd.DataFrame:
+    """
+    Back-test of the neural networks, optionally repeated with several random seeds.
+
+    A network trained once can win or lose just because of its random starting point. With more than one
+    seed the network is trained that many times and the forecasts are averaged (a small ensemble), which
+    makes the result steadier.
+    """
+    runs = []
+    for i in range(max(1, int(seeds))):
+        runs.append(cross_validate_neural(model_types=model_types,
+                                          model_params={**model_params, 'random_seed': 42 + i}, **kwargs))
+    if len(runs) == 1:
+        return runs[0]
+    keys = ['unique_id', 'ds', 'cutoff']
+    names = [c for c in runs[0].columns if c not in keys + ['y']]
+    stacked = pd.concat([r.set_index(keys)[names] for r in runs])
+    out = stacked.groupby(level=keys).mean()
+    out.insert(0, 'y', runs[0].set_index(keys)['y'])
+    return out.reset_index()
+
+
+def _default_calendar(freq: str) -> List[str]:
+    """Calendar features that help by default: the hour for hourly data, the weekday for daily data."""
+    return {'H': ['hour'], 'D': ['dayofweek']}.get(freq, [])
 
 
 def _default_settings(data: pd.DataFrame, frequency_options: Dict[str, str],
@@ -184,9 +212,11 @@ def _default_settings(data: pd.DataFrame, frequency_options: Dict[str, str],
         'cmp_roll': '',
         'cmp_diff': DIFF_NONE,
         'cmp_strategy': STRATEGY_RECURSIVE,
+        'cmp_calendar': _default_calendar(wanted),
         'cmp_input': min(12, max(INPUT_RANGE[0], len(data) // 4)),
         'cmp_steps': 100,
         'cmp_refit': False,
+        'cmp_seeds': 1,
     }
 
 
@@ -208,9 +238,11 @@ def _config_rules(frequency_options: Dict[str, str]) -> Dict[str, tuple]:
         'moving_averages': ('cmp_roll', ('int_list', 2, True)),
         'ml_difference': ('cmp_diff', ('choice', DIFF_CHOICES)),
         'ml_strategy': ('cmp_strategy', ('choice', STRATEGY_CHOICES)),
+        'ml_calendar': ('cmp_calendar', ('multi', CALENDAR_CHOICES)),
         'neural_input_size': ('cmp_input', ('int', *INPUT_RANGE)),
         'neural_max_steps': ('cmp_steps', ('int', *STEPS_RANGE)),
         'neural_refit': ('cmp_refit', ('bool',)),
+        'neural_seeds': ('cmp_seeds', ('int', 1, 3)),
     }
 
 
@@ -307,9 +339,11 @@ def render_compare_tab(
 
     lags, rolling_windows, target_diffs = [1, 12], [], []
     ml_direct = False
+    date_features: List[str] = []
     input_size = int(st.session_state.get('cmp_input', defaults['cmp_input']))
     max_steps = int(st.session_state.get('cmp_steps', defaults['cmp_steps']))
     refit = bool(st.session_state.get('cmp_refit', False))
+    seeds = int(st.session_state.get('cmp_seeds', 1))
     if ml_sel:
         with sb.expander(t("ML parameters")):
             lags_text = st.text_input(
@@ -336,6 +370,12 @@ def render_compare_tab(
                      "for each step of the horizon (no accumulation, but it trains h models per window, so it is "
                      "slower). StatsForecast and NeuralForecast do not have this choice: StatsForecast models are "
                      "recursive by nature and the neural networks predict the whole horizon at once."))
+            date_features = st.multiselect(
+                t("Calendar features"), CALENDAR_CHOICES, key='cmp_calendar',
+                help=t("Features built from the date itself, such as the day of the week or the month. With daily "
+                     "or weekly data the lags alone do not tell a tree model which weekday it is predicting, so "
+                     "'dayofweek' usually helps. For monthly data the lags already carry the seasonal pattern, so "
+                     "none is chosen by default."))
         ml_direct = (strategy_choice == STRATEGY_DIRECT)
         if diff_choice == DIFF_FIRST:
             target_diffs = [1]
@@ -362,7 +402,14 @@ def render_compare_tab(
             input_size = int(st.number_input(t("Input size (look-back)"), *INPUT_RANGE, key='cmp_input'))
             max_steps = int(st.number_input(t("Max training steps"), *STEPS_RANGE, key='cmp_steps',
                                             help=t("Lower = faster. Use ~50 while developing.")))
-            refit = st.checkbox(t("Retrain the network in every window (slower)"), key='cmp_refit')
+            refit = st.checkbox(t("Retrain the network in every window (slower)"), key='cmp_refit',
+                                help=t("By default each network is trained once, before the first cutoff, so it is "
+                                     "compared with models that are refitted in every window. Tick this for a "
+                                     "fairer comparison."))
+            seeds = int(st.number_input(t("Seeds (number of runs)"), 1, 3, key='cmp_seeds',
+                                        help=t("A network can win or lose just because of its random starting point. "
+                                             "With 2 or 3 seeds it is trained that many times and the forecasts are "
+                                             "averaged. It takes that many times longer.")))
 
     # ---------------- save / load configuration ----------------
     sb.subheader(t("4. Configuration"))
@@ -410,7 +457,7 @@ def render_compare_tab(
                 best = None
         render_forecast(data[['ds', 'y']], freq, season_length, stats_sel, ml_sel, neural_sel, lags,
                         rolling_windows, target_diffs, input_size, max_steps, h, best_model=best,
-                        ml_direct=ml_direct)
+                        ml_direct=ml_direct, date_features=date_features)
 
     with tab_backtest:
         # ---------------- checks ----------------
@@ -454,11 +501,11 @@ def render_compare_tab(
                                  frames, errors, library_of, df=df, h=h, n_windows=n_windows,
                                  step_size=step_size, freq=freq, lags=lags,
                                  rolling_windows=rolling_windows, target_diffs=target_diffs,
-                                 direct=ml_direct)
+                                 direct=ml_direct, date_features=date_features)
                 if neural_sel and cross_validate_neural:
                     st.write(t('NeuralForecast: {0} (this one can take a few minutes)').format(', '.join(NEURAL_LABELS[m] for m in neural_sel)))
-                    _run_library('NeuralForecast', cross_validate_neural, NEURAL_LABELS, neural_sel,
-                                 frames, errors, library_of, df=df, h=h, n_windows=n_windows,
+                    _run_library('NeuralForecast', _cv_neural_seeds, NEURAL_LABELS, neural_sel,
+                                 frames, errors, library_of, seeds=seeds, df=df, h=h, n_windows=n_windows,
                                  step_size=step_size, freq=freq, input_size=input_size,
                                  model_params={'max_steps': max_steps}, refit=refit)
                 if frames:
@@ -479,6 +526,7 @@ def render_compare_tab(
                     'cv': cv_all, 'history': df,
                     'errors': errors, 'library_of': library_of,
                     'refit': refit if neural_sel else None,
+                    'seeds': seeds if neural_sel else None,
                     'configs': configs,
                 }
             else:
@@ -497,10 +545,24 @@ def render_compare_tab(
         bench = None if benchmark == 'None' else benchmark
         board = leaderboard(cv, benchmark=bench, library_of=result['library_of'])
 
+        if 'library' in board.columns:      # how each model was trained in the back-test
+            def _training(row: pd.Series) -> str:
+                if row['library'] != 'NeuralForecast' or result.get('refit'):
+                    return 'refit each window'
+                n_seeds = int(result.get('seeds') or 1)
+                return 'trained once' + (f', {n_seeds} seeds averaged' if n_seeds > 1 else '')
+            board.insert(board.columns.get_loc('library') + 1, 'training', board.apply(_training, axis=1))
+        trained_once = 'training' in board.columns and board['training'].str.startswith('trained once').any()
+
         st.header(t("🏆 Leaderboard"))
         best = board.iloc[0]
         st.success(t('Best model: **{0}** (MAE {1:.3f}, averaged over {2} windows).').format(best['model'], best['MAE'], int(best['windows'])))
         st.dataframe(_leaderboard_view(board), use_container_width=True, hide_index=True)
+        if trained_once:
+            st.warning(t("The neural network was trained once and not retrained in every window, while the other "
+                       "models are refitted in every window, so the comparison is not fully fair. Tick 'Retrain the "
+                       "network in every window' in the sidebar for an equal comparison, and use 2 or 3 seeds to "
+                       "check that its result does not depend on luck."))
         with st.expander(t("How to read this table")):
             st.markdown(
                 t("- **MAE / RMSE / MAPE / sMAPE** are computed in each window and then averaged. Lower is better.\n"

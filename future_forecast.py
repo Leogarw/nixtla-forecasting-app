@@ -56,6 +56,7 @@ def forecast_future(
     level: int = 95,
     ml_direct: bool = False,
     stats_params: Optional[Dict[str, dict]] = None,
+    date_features: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Fit every selected model on all the data and forecast the next `h` periods.
@@ -119,7 +120,7 @@ def forecast_future(
                 from mlforecast.target_transforms import Differences
                 target_transforms = [Differences(list(target_diffs))]
             mlf = MLForecast(models=models, freq=freq, lags=lags, lag_transforms=lag_transforms,
-                             target_transforms=target_transforms)
+                             target_transforms=target_transforms, date_features=list(date_features or []))
             direct_kw = {'max_horizon': h} if ml_direct else {}
             fc, with_bands, last_error = None, False, ''
             try:

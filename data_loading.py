@@ -233,6 +233,42 @@ def prepare_series(df: pd.DataFrame, date_col: str, value_col: str) -> Tuple[pd.
 
 
 # ---------------------------------------------------------------------------
+# Settings suggested by the data itself
+# ---------------------------------------------------------------------------
+# frequency code used by the app -> (season length, suggested horizon)
+_FREQ_DEFAULTS = {
+    'H': (24, 24), 'D': (7, 14), 'W': (52, 12), 'MS': (12, 12), 'M': (12, 12),
+    'QS': (4, 4), 'Q': (4, 4), 'YS': (1, 3), 'Y': (1, 3),
+}
+_FREQ_ALIASES = {'H': 'H', 'D': 'D', 'W': 'W', 'MS': 'MS', 'M': 'M', 'ME': 'M', 'QS': 'QS', 'Q': 'Q', 'QE': 'Q',
+                 'YS': 'YS', 'AS': 'YS', 'Y': 'Y', 'YE': 'Y', 'A': 'Y'}
+
+
+def infer_metadata(prepared: pd.DataFrame) -> dict:
+    """
+    Starting settings for an uploaded series, from the frequency of its dates.
+
+    Returns the same keys as the sample datasets (`freq`, `season_length`, `recommended_horizon`),
+    or an empty dict when the frequency cannot be detected (the app then keeps its monthly defaults).
+    """
+    try:
+        raw = pd.infer_freq(prepared['ds'])
+    except (ValueError, TypeError):
+        raw = None
+    if not raw:
+        return {}
+    base = raw.split('-')[0]
+    code = _FREQ_ALIASES.get(base.upper() if base.lower() == 'h' else base)
+    if code is None:
+        return {}
+    season, horizon = _FREQ_DEFAULTS[code]
+    horizon = max(1, min(horizon, len(prepared) // 5))        # never more than a fifth of the series
+    if season > len(prepared) // 2:
+        season = 1 if code in ('YS', 'Y') else min(season, max(2, len(prepared) // 2))
+    return {'freq': code, 'season_length': int(season), 'recommended_horizon': int(horizon)}
+
+
+# ---------------------------------------------------------------------------
 # Size checks that depend on the settings
 # ---------------------------------------------------------------------------
 def check_split(n_train: int, n_test: int, min_train: int = 8) -> None:
